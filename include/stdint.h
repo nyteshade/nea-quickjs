@@ -11,6 +11,49 @@
 #ifndef _AMIGA_STDINT_H
 #define _AMIGA_STDINT_H
 
+#if defined(__AC__)
+/* AC treats int8_t, int64_t and the rest as keywords.  This file is
+ * still found first because -I include is on the path, so it must not
+ * typedef those names.  Limits match AC's own stdint.h. */
+#define INT8_MIN    (-127-1)
+#define INT8_MAX    127
+#define UINT8_MAX   255
+#define INT16_MIN   (-32767-1)
+#define INT16_MAX   32767
+#define UINT16_MAX  65535
+#define INT32_MIN   (-2147483647-1)
+#define INT32_MAX   2147483647
+#define UINT32_MAX  4294967295U
+#define INT64_MIN   (-9223372036854775807LL-1LL)
+#define INT64_MAX   9223372036854775807LL
+#define UINT64_MAX  18446744073709551615ULL
+#define INTPTR_MIN  INT32_MIN
+#define INTPTR_MAX  INT32_MAX
+#define UINTPTR_MAX UINT32_MAX
+#define SIZE_MAX    UINT32_MAX
+#define INTMAX_MIN  INT64_MIN
+#define INTMAX_MAX  INT64_MAX
+#define UINTMAX_MAX UINT64_MAX
+#define INT64_C(v)  (v ## LL)
+#define UINT64_C(v) (v ## ULL)
+typedef int8_t    int_least8_t;
+typedef int16_t   int_least16_t;
+typedef int32_t   int_least32_t;
+typedef int64_t   int_least64_t;
+typedef uint8_t   uint_least8_t;
+typedef uint16_t  uint_least16_t;
+typedef uint32_t  uint_least32_t;
+typedef uint64_t  uint_least64_t;
+typedef int32_t   int_fast8_t;
+typedef int32_t   int_fast16_t;
+typedef int32_t   int_fast32_t;
+typedef int64_t   int_fast64_t;
+typedef uint32_t  uint_fast8_t;
+typedef uint32_t  uint_fast16_t;
+typedef uint32_t  uint_fast32_t;
+typedef uint64_t  uint_fast64_t;
+#else
+
 /* Exact-width signed */
 typedef signed char        int8_t;
 typedef short              int16_t;
@@ -103,5 +146,7 @@ typedef uint64_t  uintmax_t;
 #define UINT64_C(v) (v ## ULL)
 #define INTMAX_C(v) INT64_C(v)
 #define UINTMAX_C(v) UINT64_C(v)
+
+#endif /* __AC__ */
 
 #endif /* _AMIGA_STDINT_H */

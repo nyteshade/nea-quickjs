@@ -129,7 +129,7 @@ static void test_eval_integer(JSContext *ctx)
 static void test_eval_string(JSContext *ctx)
 {
     JSValue result;
-    QJS_Eval(&result, ctx, "'hello' + ' ' + 'Amiga'", 22, "<test>", 0);
+    QJS_Eval(&result, ctx, "'hello' + ' ' + 'Amiga'", 23, "<test>", 0);
 
     if (QJS_IsException(&result)) {
         test_fail("QJS_Eval(string concat)", "exception");

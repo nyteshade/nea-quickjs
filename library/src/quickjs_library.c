@@ -1,25 +1,10 @@
 /*
- * quickjs_library.c — QuickJS AmigaOS shared library implementation
+ * quickjs_library.c - QuickJS AmigaOS shared library LVO implementations
  *
- * This is the glue code that wraps QuickJS functions for the
- * AmigaOS shared library mechanism. Each LIBQJS_-prefixed function
- * is exposed through the library's jump table as QJS_*.
- *
- * LIBRARY INITIALIZATION:
- *   This file provides custom __UserLibInit/__UserLibCleanup stubs
- *   that do nothing. The library uses DATA=FARONLY (absolute data
- *   references), so the standard libinit.o data copy/relocation
- *   mechanism is not needed — data stays wherever LoadSeg placed it
- *   and absolute addresses are correct after LoadSeg's own relocations.
- *
- * Compile: sc DATA=FARONLY NOSTACKCHECK NOCHKABORT ABSFP IDLEN=80
- * Link:    slink FROM lib:libent.o lib:libinit.o quickjs_library.o ...
- *          TO quickjs.library LIBPREFIX _LIB LIBFD quickjs_lib.fd
- *
- * NAMING CONVENTION:
- *   Implementation:  LIBQJS_FuncName   (C symbol in this file)
- *   External/pragma: QJS_FuncName      (what library users call)
- *   Upstream:        JS_FuncName       (original quickjs.h name)
+ * CLib39x layout: each public vector is a QJS_* function with the
+ * register convention from quickjs_lib.fd.  StartUp.c places those
+ * symbols in FuncTab[] in FD order.  The linker does not need LIBFD,
+ * LIBPREFIX, or SAS/C libent.o.
  *
  * JSVALUE HANDLING:
  *   JSValue is a 12-byte struct on 68k. It cannot be returned in
@@ -28,40 +13,26 @@
  *   parameter. JSValueConst parameters become const JSValue pointers.
  *
  * REGISTER CONVENTION:
- *   __saveds __asm on all functions — __asm for register-based parameter
- *   passing (A0-A3 pointers, D0-D7 integers), __saveds to load A4 with
- *   _LinkerDB so that scnb.lib functions (compiled with DATA=NEAR) can
- *   access their internal near-data tables.  Without __saveds, A4 holds
- *   the CALLER's value and scnb.lib reads garbage, causing Guru 80000004.
- *   See quickjs_lib.fd for the exact register assignment per function.
+ *   __ASM__ __SAVE_DS__ on every LVO.  __ASM__ takes arguments in the
+ *   registers named by __REG__ (A0-A3 pointers, D0-D7 integers).
+ *   __SAVE_DS__ loads A4 with the library data base before near-data
+ *   C library helpers run.  See quickjs_lib.fd for the assignment.
  */
+
+/* POSIX timeval before any OS header that can pull devices/timer.h. */
+#define __USE_NEW_TIMEVAL__
 
 #include <exec/types.h>
 #include <exec/libraries.h>
 #include <proto/exec.h>
+#include <string.h>
+
+#include "compiler.h"
 
 /* QuickJS headers */
 #include "cutils.h"
 #include "quickjs.h"
 #include "quickjs-libc.h"
-
-/* $VER string for the library */
-static const char lib_ver[] = "$VER: quickjs.library 0.51 (29.3.2026)";
-
-/* =====================================================================
- * Library init/cleanup stubs
- * ===================================================================== */
-
-int __saveds __asm __UserLibInit(
-    register __a6 struct Library *libbase)
-{
-    return 0;  /* 0 = success */
-}
-
-void __saveds __asm __UserLibCleanup(
-    register __a6 struct Library *libbase)
-{
-}
 
 /* =====================================================================
  * AmigaOS-native memory allocator for QuickJS
@@ -184,66 +155,66 @@ static const JSMallocFunctions amiga_malloc_funcs = {
  * Runtime management
  * ===================================================================== */
 
-__saveds __asm JSRuntime *LIBQJS_NewRuntime(void)
+JSRuntime * __ASM__ __SAVE_DS__ QJS_NewRuntime(void)
 {
     return JS_NewRuntime2(&amiga_malloc_funcs, NULL);
 }
 
-__saveds __asm void LIBQJS_FreeRuntime(
-    register __a0 JSRuntime *rt)
+void __ASM__ __SAVE_DS__ QJS_FreeRuntime(
+    __REG__(a0, JSRuntime *rt))
 {
     JS_FreeRuntime(rt);
 }
 
-__saveds __asm void LIBQJS_SetMemoryLimit(
-    register __a0 JSRuntime *rt,
-    register __d0 ULONG limit)
+void __ASM__ __SAVE_DS__ QJS_SetMemoryLimit(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, ULONG limit))
 {
     JS_SetMemoryLimit(rt, (size_t)limit);
 }
 
-__saveds __asm void LIBQJS_SetMaxStackSize(
-    register __a0 JSRuntime *rt,
-    register __d0 ULONG stack_size)
+void __ASM__ __SAVE_DS__ QJS_SetMaxStackSize(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, ULONG stack_size))
 {
     JS_SetMaxStackSize(rt, (size_t)stack_size);
 }
 
-__saveds __asm void LIBQJS_RunGC(
-    register __a0 JSRuntime *rt)
+void __ASM__ __SAVE_DS__ QJS_RunGC(
+    __REG__(a0, JSRuntime *rt))
 {
     JS_RunGC(rt);
 }
 
-__saveds __asm void LIBQJS_SetRuntimeInfo(
-    register __a0 JSRuntime *rt,
-    register __a1 const char *info)
+void __ASM__ __SAVE_DS__ QJS_SetRuntimeInfo(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, const char *info))
 {
     JS_SetRuntimeInfo(rt, info);
 }
 
-__saveds __asm void *LIBQJS_GetRuntimeOpaque(
-    register __a0 JSRuntime *rt)
+void * __ASM__ __SAVE_DS__ QJS_GetRuntimeOpaque(
+    __REG__(a0, JSRuntime *rt))
 {
     return JS_GetRuntimeOpaque(rt);
 }
 
-__saveds __asm void LIBQJS_SetRuntimeOpaque(
-    register __a0 JSRuntime *rt,
-    register __a1 void *opaque)
+void __ASM__ __SAVE_DS__ QJS_SetRuntimeOpaque(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, void *opaque))
 {
     JS_SetRuntimeOpaque(rt, opaque);
 }
 
-__saveds __asm void LIBQJS_UpdateStackTop(
-    register __a0 JSRuntime *rt)
+void __ASM__ __SAVE_DS__ QJS_UpdateStackTop(
+    __REG__(a0, JSRuntime *rt))
 {
     JS_UpdateStackTop(rt);
 }
 
-__saveds __asm int LIBQJS_IsLiveObject(
-    register __a0 JSRuntime *rt,
-    register __a1 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_IsLiveObject(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, const JSValue *obj))
 {
     return JS_IsLiveObject(rt, *obj);
 }
@@ -252,45 +223,45 @@ __saveds __asm int LIBQJS_IsLiveObject(
  * Context management
  * ===================================================================== */
 
-__saveds __asm JSContext *LIBQJS_NewContext(
-    register __a0 JSRuntime *rt)
+JSContext * __ASM__ __SAVE_DS__ QJS_NewContext(
+    __REG__(a0, JSRuntime *rt))
 {
     return JS_NewContext(rt);
 }
 
-__saveds __asm void LIBQJS_FreeContext(
-    register __a0 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_FreeContext(
+    __REG__(a0, JSContext *ctx))
 {
     JS_FreeContext(ctx);
 }
 
-__saveds __asm JSContext *LIBQJS_DupContext(
-    register __a0 JSContext *ctx)
+JSContext * __ASM__ __SAVE_DS__ QJS_DupContext(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_DupContext(ctx);
 }
 
-__saveds __asm JSRuntime *LIBQJS_GetRuntime(
-    register __a0 JSContext *ctx)
+JSRuntime * __ASM__ __SAVE_DS__ QJS_GetRuntime(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_GetRuntime(ctx);
 }
 
-__saveds __asm void *LIBQJS_GetContextOpaque(
-    register __a0 JSContext *ctx)
+void * __ASM__ __SAVE_DS__ QJS_GetContextOpaque(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_GetContextOpaque(ctx);
 }
 
-__saveds __asm void LIBQJS_SetContextOpaque(
-    register __a0 JSContext *ctx,
-    register __a1 void *opaque)
+void __ASM__ __SAVE_DS__ QJS_SetContextOpaque(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, void *opaque))
 {
     JS_SetContextOpaque(ctx, opaque);
 }
 
-__saveds __asm JSContext *LIBQJS_NewContextRaw(
-    register __a0 JSRuntime *rt)
+JSContext * __ASM__ __SAVE_DS__ QJS_NewContextRaw(
+    __REG__(a0, JSRuntime *rt))
 {
     return JS_NewContextRaw(rt);
 }
@@ -299,86 +270,86 @@ __saveds __asm JSContext *LIBQJS_NewContextRaw(
  * Intrinsics
  * ===================================================================== */
 
-__saveds __asm int LIBQJS_AddIntrinsicBaseObjects(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicBaseObjects(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicBaseObjects(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicDate(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicDate(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicDate(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicEval(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicEval(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicEval(ctx);
 }
 
-__saveds __asm void LIBQJS_AddIntrinsicRegExpCompiler(
-    register __a0 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_AddIntrinsicRegExpCompiler(
+    __REG__(a0, JSContext *ctx))
 {
     JS_AddIntrinsicRegExpCompiler(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicRegExp(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicRegExp(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicRegExp(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicJSON(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicJSON(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicJSON(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicProxy(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicProxy(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicProxy(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicMapSet(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicMapSet(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicMapSet(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicTypedArrays(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicTypedArrays(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicTypedArrays(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicPromise(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicPromise(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicPromise(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicBigInt(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicBigInt(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicBigInt(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicWeakRef(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicWeakRef(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicWeakRef(ctx);
 }
 
-__saveds __asm int LIBQJS_AddPerformance(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddPerformance(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddPerformance(ctx);
 }
 
-__saveds __asm int LIBQJS_AddIntrinsicDOMException(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_AddIntrinsicDOMException(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_AddIntrinsicDOMException(ctx);
 }
@@ -387,49 +358,49 @@ __saveds __asm int LIBQJS_AddIntrinsicDOMException(
  * Eval
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_Eval(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *input,
-    register __d0 ULONG input_len,
-    register __a3 const char *filename,
-    register __d1 int eval_flags)
+void __ASM__ __SAVE_DS__ QJS_Eval(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *input),
+    __REG__(d0, ULONG input_len),
+    __REG__(a3, const char *filename),
+    __REG__(d1, int eval_flags))
 {
     *result = JS_Eval(ctx, input, (size_t)input_len, filename, eval_flags);
 }
 
-__saveds __asm void LIBQJS_EvalThis(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *this_obj,
-    register __a3 const char *input,
-    register __d0 ULONG input_len,
-    register __d1 const char *filename,
-    register __d2 int eval_flags)
+void __ASM__ __SAVE_DS__ QJS_EvalThis(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *this_obj),
+    __REG__(a3, const char *input),
+    __REG__(d0, ULONG input_len),
+    __REG__(d1, const char *filename),
+    __REG__(d2, int eval_flags))
 {
     *result = JS_EvalThis(ctx, *this_obj, (const char *)input,
                           (size_t)input_len, (const char *)filename,
                           eval_flags);
 }
 
-__saveds __asm void LIBQJS_EvalFunction(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 JSValue *fun_obj)
+void __ASM__ __SAVE_DS__ QJS_EvalFunction(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, JSValue *fun_obj))
 {
     *result = JS_EvalFunction(ctx, *fun_obj);
 }
 
-__saveds __asm int LIBQJS_DetectModule(
-    register __a0 const char *input,
-    register __d0 ULONG input_len)
+int __ASM__ __SAVE_DS__ QJS_DetectModule(
+    __REG__(a0, const char *input),
+    __REG__(d0, ULONG input_len))
 {
     return JS_DetectModule(input, (size_t)input_len);
 }
 
-__saveds __asm int LIBQJS_ResolveModule(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_ResolveModule(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj))
 {
     return JS_ResolveModule(ctx, *obj);
 }
@@ -438,122 +409,122 @@ __saveds __asm int LIBQJS_ResolveModule(
  * Value creation
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_NewInt32(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 int val)
+void __ASM__ __SAVE_DS__ QJS_NewInt32(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, int val))
 {
     *result = JS_NewInt32(ctx, val);
 }
 
-__saveds __asm void LIBQJS_NewFloat64(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const double *dval)
+void __ASM__ __SAVE_DS__ QJS_NewFloat64(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const double *dval))
 {
     *result = JS_NewFloat64(ctx, *dval);
 }
 
-__saveds __asm void LIBQJS_NewString(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *str)
+void __ASM__ __SAVE_DS__ QJS_NewString(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *str))
 {
     *result = JS_NewString(ctx, str);
 }
 
-__saveds __asm void LIBQJS_NewStringLen(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *str,
-    register __d0 ULONG len)
+void __ASM__ __SAVE_DS__ QJS_NewStringLen(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *str),
+    __REG__(d0, ULONG len))
 {
     *result = JS_NewStringLen(ctx, str, (size_t)len);
 }
 
-__saveds __asm void LIBQJS_NewBool(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 int val)
+void __ASM__ __SAVE_DS__ QJS_NewBool(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, int val))
 {
     *result = JS_NewBool(ctx, val);
 }
 
-__saveds __asm void LIBQJS_NewObject(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_NewObject(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx))
 {
     *result = JS_NewObject(ctx);
 }
 
-__saveds __asm void LIBQJS_NewArray(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_NewArray(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx))
 {
     *result = JS_NewArray(ctx);
 }
 
-__saveds __asm void LIBQJS_NewNumber(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const double *dval)
+void __ASM__ __SAVE_DS__ QJS_NewNumber(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const double *dval))
 {
     *result = JS_NewNumber(ctx, *dval);
 }
 
-__saveds __asm void LIBQJS_NewAtomString(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *str)
+void __ASM__ __SAVE_DS__ QJS_NewAtomString(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *str))
 {
     *result = JS_NewAtomString(ctx, str);
 }
 
-__saveds __asm void LIBQJS_NewObjectProto(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *proto)
+void __ASM__ __SAVE_DS__ QJS_NewObjectProto(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *proto))
 {
     *result = JS_NewObjectProto(ctx, *proto);
 }
 
-__saveds __asm void LIBQJS_NewObjectClass(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 JSClassID class_id)
+void __ASM__ __SAVE_DS__ QJS_NewObjectClass(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, JSClassID class_id))
 {
     *result = JS_NewObjectClass(ctx, class_id);
 }
 
-__saveds __asm void LIBQJS_NewObjectProtoClass(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *proto,
-    register __d0 JSClassID class_id)
+void __ASM__ __SAVE_DS__ QJS_NewObjectProtoClass(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *proto),
+    __REG__(d0, JSClassID class_id))
 {
     *result = JS_NewObjectProtoClass(ctx, *proto, class_id);
 }
 
-__saveds __asm void LIBQJS_NewError(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_NewError(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx))
 {
     *result = JS_NewError(ctx);
 }
 
-__saveds __asm void LIBQJS_NewDate(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const double *epoch_ms)
+void __ASM__ __SAVE_DS__ QJS_NewDate(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const double *epoch_ms))
 {
     *result = JS_NewDate(ctx, *epoch_ms);
 }
 
-__saveds __asm void LIBQJS_NewSymbol(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *description,
-    register __d0 int is_global)
+void __ASM__ __SAVE_DS__ QJS_NewSymbol(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *description),
+    __REG__(d0, int is_global))
 {
     *result = JS_NewSymbol(ctx, description, is_global);
 }
@@ -562,25 +533,25 @@ __saveds __asm void LIBQJS_NewSymbol(
  * Value extraction
  * ===================================================================== */
 
-__saveds __asm const char *LIBQJS_ToCString(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val)
+const char * __ASM__ __SAVE_DS__ QJS_ToCString(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val))
 {
     return JS_ToCString(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_FreeCString(
-    register __a0 JSContext *ctx,
-    register __a1 const char *str)
+void __ASM__ __SAVE_DS__ QJS_FreeCString(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const char *str))
 {
     JS_FreeCString(ctx, str);
 }
 
-__saveds __asm const char *LIBQJS_ToCStringLen2(
-    register __a0 JSContext *ctx,
-    register __a1 ULONG *plen,
-    register __a2 const JSValue *val,
-    register __d0 int cesu8)
+const char * __ASM__ __SAVE_DS__ QJS_ToCStringLen2(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, ULONG *plen),
+    __REG__(a2, const JSValue *val),
+    __REG__(d0, int cesu8))
 {
     size_t len;
     const char *s = JS_ToCStringLen2(ctx, &len, *val, cesu8);
@@ -588,10 +559,10 @@ __saveds __asm const char *LIBQJS_ToCStringLen2(
     return s;
 }
 
-__saveds __asm int LIBQJS_ToInt32(
-    register __a0 JSContext *ctx,
-    register __a1 long *pres,
-    register __a2 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_ToInt32(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, long *pres),
+    __REG__(a2, const JSValue *val))
 {
     int32_t res;
     int ret = JS_ToInt32(ctx, &res, *val);
@@ -599,49 +570,49 @@ __saveds __asm int LIBQJS_ToInt32(
     return ret;
 }
 
-__saveds __asm int LIBQJS_ToFloat64(
-    register __a0 JSContext *ctx,
-    register __a1 double *pres,
-    register __a2 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_ToFloat64(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, double *pres),
+    __REG__(a2, const JSValue *val))
 {
     return JS_ToFloat64(ctx, pres, *val);
 }
 
-__saveds __asm int LIBQJS_ToBool(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_ToBool(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val))
 {
     return JS_ToBool(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_ToNumber(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_ToNumber(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *val))
 {
     *result = JS_ToNumber(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_ToString(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_ToString(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *val))
 {
     *result = JS_ToString(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_ToPropertyKey(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_ToPropertyKey(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *val))
 {
     *result = JS_ToPropertyKey(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_ToObject(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_ToObject(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *val))
 {
     *result = JS_ToObject(ctx, *val);
 }
@@ -650,112 +621,112 @@ __saveds __asm void LIBQJS_ToObject(
  * Type checking
  * ===================================================================== */
 
-__saveds __asm int LIBQJS_IsNumber(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsNumber(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsNumber(*val);
 }
 
-__saveds __asm int LIBQJS_IsString(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsString(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsString(*val);
 }
 
-__saveds __asm int LIBQJS_IsObject(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsObject(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsObject(*val);
 }
 
-__saveds __asm int LIBQJS_IsUndefined(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsUndefined(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsUndefined(*val);
 }
 
-__saveds __asm int LIBQJS_IsNull(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsNull(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsNull(*val);
 }
 
-__saveds __asm int LIBQJS_IsException(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsException(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsException(*val);
 }
 
-__saveds __asm int LIBQJS_IsError(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsError(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsError(*val);
 }
 
-__saveds __asm int LIBQJS_IsFunction(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsFunction(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val))
 {
     return JS_IsFunction(ctx, *val);
 }
 
-__saveds __asm int LIBQJS_IsConstructor(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsConstructor(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val))
 {
     return JS_IsConstructor(ctx, *val);
 }
 
-__saveds __asm int LIBQJS_IsArray(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsArray(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsArray(*val);
 }
 
-__saveds __asm int LIBQJS_IsProxy(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsProxy(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsProxy(*val);
 }
 
-__saveds __asm int LIBQJS_IsPromise(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsPromise(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsPromise(*val);
 }
 
-__saveds __asm int LIBQJS_IsDate(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsDate(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsDate(*val);
 }
 
-__saveds __asm int LIBQJS_IsRegExp(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsRegExp(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsRegExp(*val);
 }
 
-__saveds __asm int LIBQJS_IsMap(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsMap(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsMap(*val);
 }
 
-__saveds __asm int LIBQJS_IsSet(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsSet(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsSet(*val);
 }
 
-__saveds __asm int LIBQJS_IsDataView(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsDataView(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsDataView(*val);
 }
 
-__saveds __asm int LIBQJS_IsArrayBuffer(
-    register __a0 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_IsArrayBuffer(
+    __REG__(a0, const JSValue *obj))
 {
     return JS_IsArrayBuffer(*obj);
 }
@@ -764,32 +735,32 @@ __saveds __asm int LIBQJS_IsArrayBuffer(
  * Value lifecycle
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_FreeValue(
-    register __a0 JSContext *ctx,
-    register __a1 JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_FreeValue(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSValue *val))
 {
     JS_FreeValue(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_FreeValueRT(
-    register __a0 JSRuntime *rt,
-    register __a1 JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_FreeValueRT(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, JSValue *val))
 {
     JS_FreeValueRT(rt, *val);
 }
 
-__saveds __asm void LIBQJS_DupValue(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_DupValue(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *val))
 {
     *result = JS_DupValue(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_DupValueRT(
-    register __a0 JSValue *result,
-    register __a1 JSRuntime *rt,
-    register __a2 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_DupValueRT(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSRuntime *rt),
+    __REG__(a2, const JSValue *val))
 {
     *result = JS_DupValueRT(rt, *val);
 }
@@ -798,83 +769,83 @@ __saveds __asm void LIBQJS_DupValueRT(
  * Properties
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_GetPropertyStr(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *this_obj,
-    register __a3 const char *prop)
+void __ASM__ __SAVE_DS__ QJS_GetPropertyStr(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *this_obj),
+    __REG__(a3, const char *prop))
 {
     *result = JS_GetPropertyStr(ctx, *this_obj, prop);
 }
 
-__saveds __asm int LIBQJS_SetPropertyStr(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __a2 const char *prop,
-    register __a3 JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_SetPropertyStr(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(a2, const char *prop),
+    __REG__(a3, JSValue *val))
 {
     return JS_SetPropertyStr(ctx, *this_obj, prop, *val);
 }
 
-__saveds __asm void LIBQJS_GetProperty(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *this_obj,
-    register __d0 JSAtom prop)
+void __ASM__ __SAVE_DS__ QJS_GetProperty(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *this_obj),
+    __REG__(d0, JSAtom prop))
 {
     *result = JS_GetProperty(ctx, *this_obj, prop);
 }
 
-__saveds __asm int LIBQJS_SetProperty(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __d0 JSAtom prop,
-    register __a2 JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_SetProperty(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(d0, JSAtom prop),
+    __REG__(a2, JSValue *val))
 {
     return JS_SetProperty(ctx, *this_obj, prop, *val);
 }
 
-__saveds __asm void LIBQJS_GetPropertyUint32(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *this_obj,
-    register __d0 ULONG idx)
+void __ASM__ __SAVE_DS__ QJS_GetPropertyUint32(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *this_obj),
+    __REG__(d0, ULONG idx))
 {
     *result = JS_GetPropertyUint32(ctx, *this_obj, (uint32_t)idx);
 }
 
-__saveds __asm int LIBQJS_SetPropertyUint32(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __d0 ULONG idx,
-    register __a2 JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_SetPropertyUint32(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(d0, ULONG idx),
+    __REG__(a2, JSValue *val))
 {
     return JS_SetPropertyUint32(ctx, *this_obj, (uint32_t)idx, *val);
 }
 
-__saveds __asm int LIBQJS_HasProperty(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __d0 JSAtom prop)
+int __ASM__ __SAVE_DS__ QJS_HasProperty(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(d0, JSAtom prop))
 {
     return JS_HasProperty(ctx, *this_obj, prop);
 }
 
-__saveds __asm int LIBQJS_DeleteProperty(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj,
-    register __d0 JSAtom prop,
-    register __d1 int flags)
+int __ASM__ __SAVE_DS__ QJS_DeleteProperty(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj),
+    __REG__(d0, JSAtom prop),
+    __REG__(d1, int flags))
 {
     return JS_DeleteProperty(ctx, *obj, prop, flags);
 }
 
-__saveds __asm int LIBQJS_GetOwnPropertyNames(
-    register __a0 JSContext *ctx,
-    register __a1 JSPropertyEnum **ptab,
-    register __a2 ULONG *plen,
-    register __a3 const JSValue *obj,
-    register __d0 int flags)
+int __ASM__ __SAVE_DS__ QJS_GetOwnPropertyNames(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSPropertyEnum **ptab),
+    __REG__(a2, ULONG *plen),
+    __REG__(a3, const JSValue *obj),
+    __REG__(d0, int flags))
 {
     uint32_t len;
     int ret = JS_GetOwnPropertyNames(ctx, ptab, &len, *obj, flags);
@@ -882,74 +853,74 @@ __saveds __asm int LIBQJS_GetOwnPropertyNames(
     return ret;
 }
 
-__saveds __asm void LIBQJS_FreePropertyEnum(
-    register __a0 JSContext *ctx,
-    register __a1 JSPropertyEnum *tab,
-    register __d0 ULONG len)
+void __ASM__ __SAVE_DS__ QJS_FreePropertyEnum(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSPropertyEnum *tab),
+    __REG__(d0, ULONG len))
 {
     JS_FreePropertyEnum(ctx, tab, (uint32_t)len);
 }
 
-__saveds __asm int LIBQJS_DefinePropertyValue(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __d0 JSAtom prop,
-    register __a2 JSValue *val,
-    register __d1 int flags)
+int __ASM__ __SAVE_DS__ QJS_DefinePropertyValue(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(d0, JSAtom prop),
+    __REG__(a2, JSValue *val),
+    __REG__(d1, int flags))
 {
     return JS_DefinePropertyValue(ctx, *this_obj, prop, *val, flags);
 }
 
-__saveds __asm int LIBQJS_DefinePropertyValueStr(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __a2 const char *prop,
-    register __a3 JSValue *val,
-    register __d0 int flags)
+int __ASM__ __SAVE_DS__ QJS_DefinePropertyValueStr(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(a2, const char *prop),
+    __REG__(a3, JSValue *val),
+    __REG__(d0, int flags))
 {
     return JS_DefinePropertyValueStr(ctx, *this_obj, prop, *val, flags);
 }
 
-__saveds __asm int LIBQJS_DefinePropertyValueUint32(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __d0 ULONG idx,
-    register __a2 JSValue *val,
-    register __d1 int flags)
+int __ASM__ __SAVE_DS__ QJS_DefinePropertyValueUint32(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(d0, ULONG idx),
+    __REG__(a2, JSValue *val),
+    __REG__(d1, int flags))
 {
     return JS_DefinePropertyValueUint32(ctx, *this_obj, (uint32_t)idx,
                                         *val, flags);
 }
 
-__saveds __asm int LIBQJS_DefinePropertyGetSet(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __d0 JSAtom prop,
-    register __a2 JSValue *getter,
-    register __a3 JSValue *setter,
-    register __d1 int flags)
+int __ASM__ __SAVE_DS__ QJS_DefinePropertyGetSet(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(d0, JSAtom prop),
+    __REG__(a2, JSValue *getter),
+    __REG__(a3, JSValue *setter),
+    __REG__(d1, int flags))
 {
     return JS_DefinePropertyGetSet(ctx, *this_obj, prop,
                                     *getter, *setter, flags);
 }
 
-__saveds __asm int LIBQJS_GetOwnProperty(
-    register __a0 JSContext *ctx,
-    register __a1 JSPropertyDescriptor *desc,
-    register __a2 const JSValue *obj,
-    register __d0 JSAtom prop)
+int __ASM__ __SAVE_DS__ QJS_GetOwnProperty(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSPropertyDescriptor *desc),
+    __REG__(a2, const JSValue *obj),
+    __REG__(d0, JSAtom prop))
 {
     return JS_GetOwnProperty(ctx, desc, *obj, prop);
 }
 
-__saveds __asm int LIBQJS_DefineProperty(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *this_obj,
-    register __d0 JSAtom prop,
-    register __a2 const JSValue *val,
-    register __a3 const JSValue *getter,
-    register __d1 const JSValue *setter,
-    register __d2 int flags)
+int __ASM__ __SAVE_DS__ QJS_DefineProperty(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *this_obj),
+    __REG__(d0, JSAtom prop),
+    __REG__(a2, const JSValue *val),
+    __REG__(a3, const JSValue *getter),
+    __REG__(d1, const JSValue *setter),
+    __REG__(d2, int flags))
 {
     return JS_DefineProperty(ctx, *this_obj, prop,
                               *val, *getter,
@@ -960,62 +931,62 @@ __saveds __asm int LIBQJS_DefineProperty(
  * Object operations
  * ===================================================================== */
 
-__saveds __asm int LIBQJS_SetPrototype(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj,
-    register __a2 const JSValue *proto_val)
+int __ASM__ __SAVE_DS__ QJS_SetPrototype(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj),
+    __REG__(a2, const JSValue *proto_val))
 {
     return JS_SetPrototype(ctx, *obj, *proto_val);
 }
 
-__saveds __asm void LIBQJS_GetPrototype(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_GetPrototype(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *val))
 {
     *result = JS_GetPrototype(ctx, *val);
 }
 
-__saveds __asm int LIBQJS_IsExtensible(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_IsExtensible(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj))
 {
     return JS_IsExtensible(ctx, *obj);
 }
 
-__saveds __asm int LIBQJS_PreventExtensions(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_PreventExtensions(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj))
 {
     return JS_PreventExtensions(ctx, *obj);
 }
 
-__saveds __asm int LIBQJS_SealObject(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_SealObject(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj))
 {
     return JS_SealObject(ctx, *obj);
 }
 
-__saveds __asm int LIBQJS_FreezeObject(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_FreezeObject(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj))
 {
     return JS_FreezeObject(ctx, *obj);
 }
 
-__saveds __asm int LIBQJS_SetConstructorBit(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *func_obj,
-    register __d0 int val)
+int __ASM__ __SAVE_DS__ QJS_SetConstructorBit(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *func_obj),
+    __REG__(d0, int val))
 {
     return JS_SetConstructorBit(ctx, *func_obj, val);
 }
 
-__saveds __asm int LIBQJS_SetConstructor(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *func_obj,
-    register __a2 const JSValue *proto)
+int __ASM__ __SAVE_DS__ QJS_SetConstructor(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *func_obj),
+    __REG__(a2, const JSValue *proto))
 {
     return JS_SetConstructor(ctx, *func_obj, *proto);
 }
@@ -1024,34 +995,34 @@ __saveds __asm int LIBQJS_SetConstructor(
  * Function calls
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_Call(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *func_obj,
-    register __a3 const JSValue *this_obj,
-    register __d0 int argc,
-    register __d1 JSValueConst *argv)
+void __ASM__ __SAVE_DS__ QJS_Call(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *func_obj),
+    __REG__(a3, const JSValue *this_obj),
+    __REG__(d0, int argc),
+    __REG__(d1, JSValueConst *argv))
 {
     *result = JS_Call(ctx, *func_obj, *this_obj, argc, argv);
 }
 
-__saveds __asm void LIBQJS_CallConstructor(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *func_obj,
-    register __d0 int argc,
-    register __d1 JSValueConst *argv)
+void __ASM__ __SAVE_DS__ QJS_CallConstructor(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *func_obj),
+    __REG__(d0, int argc),
+    __REG__(d1, JSValueConst *argv))
 {
     *result = JS_CallConstructor(ctx, *func_obj, argc, argv);
 }
 
-__saveds __asm void LIBQJS_Invoke(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *this_val,
-    register __d0 JSAtom atom,
-    register __d1 int argc,
-    register __d2 JSValueConst *argv)
+void __ASM__ __SAVE_DS__ QJS_Invoke(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *this_val),
+    __REG__(d0, JSAtom atom),
+    __REG__(d1, int argc),
+    __REG__(d2, JSValueConst *argv))
 {
     *result = JS_Invoke(ctx, *this_val, atom, argc, argv);
 }
@@ -1060,56 +1031,56 @@ __saveds __asm void LIBQJS_Invoke(
  * Error handling
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_Throw(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 JSValue *obj)
+void __ASM__ __SAVE_DS__ QJS_Throw(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, JSValue *obj))
 {
     *result = JS_Throw(ctx, *obj);
 }
 
-__saveds __asm void LIBQJS_GetException(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_GetException(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx))
 {
     *result = JS_GetException(ctx);
 }
 
-__saveds __asm int LIBQJS_HasException(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_HasException(
+    __REG__(a0, JSContext *ctx))
 {
     return JS_HasException(ctx);
 }
 
-__saveds __asm int LIBQJS_IsUncatchableError(
-    register __a0 const JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_IsUncatchableError(
+    __REG__(a0, const JSValue *val))
 {
     return JS_IsUncatchableError(*val);
 }
 
-__saveds __asm void LIBQJS_SetUncatchableError(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_SetUncatchableError(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val))
 {
     JS_SetUncatchableError(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_ClearUncatchableError(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val)
+void __ASM__ __SAVE_DS__ QJS_ClearUncatchableError(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val))
 {
     JS_ClearUncatchableError(ctx, *val);
 }
 
-__saveds __asm void LIBQJS_ResetUncatchableError(
-    register __a0 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_ResetUncatchableError(
+    __REG__(a0, JSContext *ctx))
 {
     JS_ResetUncatchableError(ctx);
 }
 
-__saveds __asm void LIBQJS_ThrowOutOfMemory(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_ThrowOutOfMemory(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx))
 {
     *result = JS_ThrowOutOfMemory(ctx);
 }
@@ -1117,42 +1088,42 @@ __saveds __asm void LIBQJS_ThrowOutOfMemory(
 /* Non-variadic error throwers — wrap the variadic upstream functions
  * with a single message string (no printf formatting). */
 
-__saveds __asm void LIBQJS_ThrowTypeErrorMsg(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *msg)
+void __ASM__ __SAVE_DS__ QJS_ThrowTypeErrorMsg(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *msg))
 {
     *result = JS_ThrowTypeError(ctx, "%s", msg);
 }
 
-__saveds __asm void LIBQJS_ThrowRangeErrorMsg(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *msg)
+void __ASM__ __SAVE_DS__ QJS_ThrowRangeErrorMsg(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *msg))
 {
     *result = JS_ThrowRangeError(ctx, "%s", msg);
 }
 
-__saveds __asm void LIBQJS_ThrowReferenceErrorMsg(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *msg)
+void __ASM__ __SAVE_DS__ QJS_ThrowReferenceErrorMsg(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *msg))
 {
     *result = JS_ThrowReferenceError(ctx, "%s", msg);
 }
 
-__saveds __asm void LIBQJS_ThrowSyntaxErrorMsg(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *msg)
+void __ASM__ __SAVE_DS__ QJS_ThrowSyntaxErrorMsg(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *msg))
 {
     *result = JS_ThrowSyntaxError(ctx, "%s", msg);
 }
 
-__saveds __asm void LIBQJS_ThrowInternalErrorMsg(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *msg)
+void __ASM__ __SAVE_DS__ QJS_ThrowInternalErrorMsg(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *msg))
 {
     *result = JS_ThrowInternalError(ctx, "%s", msg);
 }
@@ -1161,61 +1132,61 @@ __saveds __asm void LIBQJS_ThrowInternalErrorMsg(
  * Atoms
  * ===================================================================== */
 
-__saveds __asm JSAtom LIBQJS_NewAtom(
-    register __a0 JSContext *ctx,
-    register __a1 const char *str)
+JSAtom __ASM__ __SAVE_DS__ QJS_NewAtom(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const char *str))
 {
     return JS_NewAtom(ctx, str);
 }
 
-__saveds __asm JSAtom LIBQJS_NewAtomLen(
-    register __a0 JSContext *ctx,
-    register __a1 const char *str,
-    register __d0 ULONG len)
+JSAtom __ASM__ __SAVE_DS__ QJS_NewAtomLen(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const char *str),
+    __REG__(d0, ULONG len))
 {
     return JS_NewAtomLen(ctx, str, (size_t)len);
 }
 
-__saveds __asm JSAtom LIBQJS_NewAtomUInt32(
-    register __a0 JSContext *ctx,
-    register __d0 ULONG n)
+JSAtom __ASM__ __SAVE_DS__ QJS_NewAtomUInt32(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, ULONG n))
 {
     return JS_NewAtomUInt32(ctx, (uint32_t)n);
 }
 
-__saveds __asm JSAtom LIBQJS_DupAtom(
-    register __a0 JSContext *ctx,
-    register __d0 JSAtom v)
+JSAtom __ASM__ __SAVE_DS__ QJS_DupAtom(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, JSAtom v))
 {
     return JS_DupAtom(ctx, v);
 }
 
-__saveds __asm void LIBQJS_FreeAtom(
-    register __a0 JSContext *ctx,
-    register __d0 JSAtom v)
+void __ASM__ __SAVE_DS__ QJS_FreeAtom(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, JSAtom v))
 {
     JS_FreeAtom(ctx, v);
 }
 
-__saveds __asm void LIBQJS_AtomToValue(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 JSAtom atom)
+void __ASM__ __SAVE_DS__ QJS_AtomToValue(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, JSAtom atom))
 {
     *result = JS_AtomToValue(ctx, atom);
 }
 
-__saveds __asm void LIBQJS_AtomToString(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 JSAtom atom)
+void __ASM__ __SAVE_DS__ QJS_AtomToString(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, JSAtom atom))
 {
     *result = JS_AtomToString(ctx, atom);
 }
 
-__saveds __asm JSAtom LIBQJS_ValueToAtom(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val)
+JSAtom __ASM__ __SAVE_DS__ QJS_ValueToAtom(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val))
 {
     return JS_ValueToAtom(ctx, *val);
 }
@@ -1224,9 +1195,9 @@ __saveds __asm JSAtom LIBQJS_ValueToAtom(
  * Global object
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_GetGlobalObject(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_GetGlobalObject(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx))
 {
     *result = JS_GetGlobalObject(ctx);
 }
@@ -1235,22 +1206,22 @@ __saveds __asm void LIBQJS_GetGlobalObject(
  * JSON
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_ParseJSON(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *buf,
-    register __d0 ULONG buf_len,
-    register __a3 const char *filename)
+void __ASM__ __SAVE_DS__ QJS_ParseJSON(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *buf),
+    __REG__(d0, ULONG buf_len),
+    __REG__(a3, const char *filename))
 {
     *result = JS_ParseJSON(ctx, buf, (size_t)buf_len, filename);
 }
 
-__saveds __asm void LIBQJS_JSONStringify(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *obj,
-    register __a3 const JSValue *replacer,
-    register __d0 const JSValue *space)
+void __ASM__ __SAVE_DS__ QJS_JSONStringify(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *obj),
+    __REG__(a3, const JSValue *replacer),
+    __REG__(d0, const JSValue *space))
 {
     *result = JS_JSONStringify(ctx, *obj, *replacer,
                                 *((const JSValue *)space));
@@ -1260,19 +1231,19 @@ __saveds __asm void LIBQJS_JSONStringify(
  * ArrayBuffer and TypedArray
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_NewArrayBufferCopy(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const UBYTE *buf,
-    register __d0 ULONG len)
+void __ASM__ __SAVE_DS__ QJS_NewArrayBufferCopy(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const UBYTE *buf),
+    __REG__(d0, ULONG len))
 {
     *result = JS_NewArrayBufferCopy(ctx, buf, (size_t)len);
 }
 
-__saveds __asm UBYTE *LIBQJS_GetArrayBuffer(
-    register __a0 JSContext *ctx,
-    register __a1 ULONG *psize,
-    register __a2 const JSValue *obj)
+UBYTE * __ASM__ __SAVE_DS__ QJS_GetArrayBuffer(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, ULONG *psize),
+    __REG__(a2, const JSValue *obj))
 {
     size_t sz;
     UBYTE *p = (UBYTE *)JS_GetArrayBuffer(ctx, &sz, *obj);
@@ -1280,17 +1251,17 @@ __saveds __asm UBYTE *LIBQJS_GetArrayBuffer(
     return p;
 }
 
-__saveds __asm void LIBQJS_DetachArrayBuffer(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj)
+void __ASM__ __SAVE_DS__ QJS_DetachArrayBuffer(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj))
 {
     JS_DetachArrayBuffer(ctx, *obj);
 }
 
-__saveds __asm UBYTE *LIBQJS_GetUint8Array(
-    register __a0 JSContext *ctx,
-    register __a1 ULONG *psize,
-    register __a2 const JSValue *obj)
+UBYTE * __ASM__ __SAVE_DS__ QJS_GetUint8Array(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, ULONG *psize),
+    __REG__(a2, const JSValue *obj))
 {
     size_t sz;
     UBYTE *p = (UBYTE *)JS_GetUint8Array(ctx, &sz, *obj);
@@ -1298,33 +1269,33 @@ __saveds __asm UBYTE *LIBQJS_GetUint8Array(
     return p;
 }
 
-__saveds __asm void LIBQJS_NewUint8ArrayCopy(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const UBYTE *buf,
-    register __d0 ULONG len)
+void __ASM__ __SAVE_DS__ QJS_NewUint8ArrayCopy(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const UBYTE *buf),
+    __REG__(d0, ULONG len))
 {
     *result = JS_NewUint8ArrayCopy(ctx, buf, (size_t)len);
 }
 
-__saveds __asm void LIBQJS_NewTypedArray(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 int argc,
-    register __a2 JSValueConst *argv,
-    register __d1 int array_type)
+void __ASM__ __SAVE_DS__ QJS_NewTypedArray(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, int argc),
+    __REG__(a2, JSValueConst *argv),
+    __REG__(d1, int array_type))
 {
     *result = JS_NewTypedArray(ctx, argc, argv,
                                 (JSTypedArrayEnum)array_type);
 }
 
-__saveds __asm void LIBQJS_GetTypedArrayBuffer(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *obj,
-    register __a3 ULONG *pbyte_offset,
-    register __d0 ULONG *pbyte_length,
-    register __d1 ULONG *pbytes_per_element)
+void __ASM__ __SAVE_DS__ QJS_GetTypedArrayBuffer(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *obj),
+    __REG__(a3, ULONG *pbyte_offset),
+    __REG__(d0, ULONG *pbyte_length),
+    __REG__(d1, ULONG *pbytes_per_element))
 {
     size_t off, len, bpe;
     *result = JS_GetTypedArrayBuffer(ctx, *obj, &off, &len, &bpe);
@@ -1333,8 +1304,8 @@ __saveds __asm void LIBQJS_GetTypedArrayBuffer(
     if (pbytes_per_element) *pbytes_per_element = (ULONG)bpe;
 }
 
-__saveds __asm int LIBQJS_GetTypedArrayType(
-    register __a0 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_GetTypedArrayType(
+    __REG__(a0, const JSValue *obj))
 {
     return JS_GetTypedArrayType(*obj);
 }
@@ -1343,34 +1314,34 @@ __saveds __asm int LIBQJS_GetTypedArrayType(
  * Promise
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_NewPromiseCapability(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 JSValue *resolving_funcs)
+void __ASM__ __SAVE_DS__ QJS_NewPromiseCapability(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, JSValue *resolving_funcs))
 {
     *result = JS_NewPromiseCapability(ctx, resolving_funcs);
 }
 
-__saveds __asm int LIBQJS_PromiseState(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *promise)
+int __ASM__ __SAVE_DS__ QJS_PromiseState(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *promise))
 {
     return (int)JS_PromiseState(ctx, *promise);
 }
 
-__saveds __asm void LIBQJS_PromiseResult(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *promise)
+void __ASM__ __SAVE_DS__ QJS_PromiseResult(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *promise))
 {
     *result = JS_PromiseResult(ctx, *promise);
 }
 
-__saveds __asm void LIBQJS_NewSettledPromise(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 int is_reject,
-    register __a2 const JSValue *value)
+void __ASM__ __SAVE_DS__ QJS_NewSettledPromise(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, int is_reject),
+    __REG__(a2, const JSValue *value))
 {
     *result = JS_NewSettledPromise(ctx, is_reject, *value);
 }
@@ -1379,59 +1350,59 @@ __saveds __asm void LIBQJS_NewSettledPromise(
  * Module system
  * ===================================================================== */
 
-__saveds __asm JSModuleDef *LIBQJS_NewCModule(
-    register __a0 JSContext *ctx,
-    register __a1 const char *name_str,
-    register __a2 JSModuleInitFunc *func)
+JSModuleDef * __ASM__ __SAVE_DS__ QJS_NewCModule(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const char *name_str),
+    __REG__(a2, JSModuleInitFunc *func))
 {
     return JS_NewCModule(ctx, name_str, func);
 }
 
-__saveds __asm int LIBQJS_AddModuleExport(
-    register __a0 JSContext *ctx,
-    register __a1 JSModuleDef *m,
-    register __a2 const char *name_str)
+int __ASM__ __SAVE_DS__ QJS_AddModuleExport(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSModuleDef *m),
+    __REG__(a2, const char *name_str))
 {
     return JS_AddModuleExport(ctx, m, name_str);
 }
 
-__saveds __asm int LIBQJS_SetModuleExport(
-    register __a0 JSContext *ctx,
-    register __a1 JSModuleDef *m,
-    register __a2 const char *export_name,
-    register __a3 JSValue *val)
+int __ASM__ __SAVE_DS__ QJS_SetModuleExport(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSModuleDef *m),
+    __REG__(a2, const char *export_name),
+    __REG__(a3, JSValue *val))
 {
     return JS_SetModuleExport(ctx, m, export_name, *val);
 }
 
-__saveds __asm JSAtom LIBQJS_GetModuleName(
-    register __a0 JSContext *ctx,
-    register __a1 JSModuleDef *m)
+JSAtom __ASM__ __SAVE_DS__ QJS_GetModuleName(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSModuleDef *m))
 {
     return JS_GetModuleName(ctx, m);
 }
 
-__saveds __asm void LIBQJS_GetImportMeta(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 JSModuleDef *m)
+void __ASM__ __SAVE_DS__ QJS_GetImportMeta(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, JSModuleDef *m))
 {
     *result = JS_GetImportMeta(ctx, m);
 }
 
-__saveds __asm void LIBQJS_GetModuleNamespace(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 JSModuleDef *m)
+void __ASM__ __SAVE_DS__ QJS_GetModuleNamespace(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, JSModuleDef *m))
 {
     *result = JS_GetModuleNamespace(ctx, m);
 }
 
-__saveds __asm void LIBQJS_LoadModule(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *basename,
-    register __a3 const char *filename)
+void __ASM__ __SAVE_DS__ QJS_LoadModule(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *basename),
+    __REG__(a3, const char *filename))
 {
     *result = JS_LoadModule(ctx, basename, filename);
 }
@@ -1440,37 +1411,37 @@ __saveds __asm void LIBQJS_LoadModule(
  * C function creation
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_NewCFunction2(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 JSCFunction *func,
-    register __a3 const char *name,
-    register __d0 int length,
-    register __d1 int cproto,
-    register __d2 int magic)
+void __ASM__ __SAVE_DS__ QJS_NewCFunction2(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, JSCFunction *func),
+    __REG__(a3, const char *name),
+    __REG__(d0, int length),
+    __REG__(d1, int cproto),
+    __REG__(d2, int magic))
 {
     *result = JS_NewCFunction2(ctx, func, name, length,
                                 (JSCFunctionEnum)cproto, magic);
 }
 
-__saveds __asm void LIBQJS_NewCFunctionData(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 JSCFunctionData *func,
-    register __d0 int length,
-    register __d1 int magic,
-    register __d2 int data_len,
-    register __d3 JSValueConst *data)
+void __ASM__ __SAVE_DS__ QJS_NewCFunctionData(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, JSCFunctionData *func),
+    __REG__(d0, int length),
+    __REG__(d1, int magic),
+    __REG__(d2, int data_len),
+    __REG__(d3, JSValueConst *data))
 {
     *result = JS_NewCFunctionData(ctx, func, length, magic,
                                    data_len, data);
 }
 
-__saveds __asm int LIBQJS_SetPropertyFunctionList(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj,
-    register __a2 const JSCFunctionListEntry *tab,
-    register __d0 int len)
+int __ASM__ __SAVE_DS__ QJS_SetPropertyFunctionList(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj),
+    __REG__(a2, const JSCFunctionListEntry *tab),
+    __REG__(d0, int len))
 {
     return JS_SetPropertyFunctionList(ctx, *obj, tab, len);
 }
@@ -1479,75 +1450,75 @@ __saveds __asm int LIBQJS_SetPropertyFunctionList(
  * Class system
  * ===================================================================== */
 
-__saveds __asm JSClassID LIBQJS_NewClassID(
-    register __a0 JSRuntime *rt,
-    register __a1 JSClassID *pclass_id)
+JSClassID __ASM__ __SAVE_DS__ QJS_NewClassID(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, JSClassID *pclass_id))
 {
     return JS_NewClassID(rt, pclass_id);
 }
 
-__saveds __asm int LIBQJS_NewClass(
-    register __a0 JSRuntime *rt,
-    register __d0 JSClassID class_id,
-    register __a1 const JSClassDef *class_def)
+int __ASM__ __SAVE_DS__ QJS_NewClass(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, JSClassID class_id),
+    __REG__(a1, const JSClassDef *class_def))
 {
     return JS_NewClass(rt, class_id, class_def);
 }
 
-__saveds __asm JSClassID LIBQJS_GetClassID(
-    register __a0 const JSValue *val)
+JSClassID __ASM__ __SAVE_DS__ QJS_GetClassID(
+    __REG__(a0, const JSValue *val))
 {
     return JS_GetClassID(*val);
 }
 
-__saveds __asm int LIBQJS_IsRegisteredClass(
-    register __a0 JSRuntime *rt,
-    register __d0 JSClassID class_id)
+int __ASM__ __SAVE_DS__ QJS_IsRegisteredClass(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, JSClassID class_id))
 {
     return JS_IsRegisteredClass(rt, class_id);
 }
 
-__saveds __asm void LIBQJS_SetClassProto(
-    register __a0 JSContext *ctx,
-    register __d0 JSClassID class_id,
-    register __a1 JSValue *obj)
+void __ASM__ __SAVE_DS__ QJS_SetClassProto(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, JSClassID class_id),
+    __REG__(a1, JSValue *obj))
 {
     JS_SetClassProto(ctx, class_id, *obj);
 }
 
-__saveds __asm void LIBQJS_GetClassProto(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 JSClassID class_id)
+void __ASM__ __SAVE_DS__ QJS_GetClassProto(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, JSClassID class_id))
 {
     *result = JS_GetClassProto(ctx, class_id);
 }
 
-__saveds __asm int LIBQJS_SetOpaque(
-    register __a0 const JSValue *obj,
-    register __a1 void *opaque)
+int __ASM__ __SAVE_DS__ QJS_SetOpaque(
+    __REG__(a0, const JSValue *obj),
+    __REG__(a1, void *opaque))
 {
     return JS_SetOpaque(*obj, opaque);
 }
 
-__saveds __asm void *LIBQJS_GetOpaque(
-    register __a0 const JSValue *obj,
-    register __d0 JSClassID class_id)
+void * __ASM__ __SAVE_DS__ QJS_GetOpaque(
+    __REG__(a0, const JSValue *obj),
+    __REG__(d0, JSClassID class_id))
 {
     return JS_GetOpaque(*obj, class_id);
 }
 
-__saveds __asm void *LIBQJS_GetOpaque2(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj,
-    register __d0 JSClassID class_id)
+void * __ASM__ __SAVE_DS__ QJS_GetOpaque2(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj),
+    __REG__(d0, JSClassID class_id))
 {
     return JS_GetOpaque2(ctx, *obj, class_id);
 }
 
-__saveds __asm JSAtom LIBQJS_GetClassName(
-    register __a0 JSRuntime *rt,
-    register __d0 JSClassID class_id)
+JSAtom __ASM__ __SAVE_DS__ QJS_GetClassName(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, JSClassID class_id))
 {
     return JS_GetClassName(rt, class_id);
 }
@@ -1556,45 +1527,45 @@ __saveds __asm JSAtom LIBQJS_GetClassName(
  * Memory management
  * ===================================================================== */
 
-__saveds __asm void *LIBQJS_Malloc(
-    register __a0 JSContext *ctx,
-    register __d0 ULONG size)
+void * __ASM__ __SAVE_DS__ QJS_Malloc(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, ULONG size))
 {
     return js_malloc(ctx, (size_t)size);
 }
 
-__saveds __asm void LIBQJS_Free(
-    register __a0 JSContext *ctx,
-    register __a1 void *ptr)
+void __ASM__ __SAVE_DS__ QJS_Free(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, void *ptr))
 {
     js_free(ctx, ptr);
 }
 
-__saveds __asm void *LIBQJS_Realloc(
-    register __a0 JSContext *ctx,
-    register __a1 void *ptr,
-    register __d0 ULONG size)
+void * __ASM__ __SAVE_DS__ QJS_Realloc(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, void *ptr),
+    __REG__(d0, ULONG size))
 {
     return js_realloc(ctx, ptr, (size_t)size);
 }
 
-__saveds __asm void *LIBQJS_Mallocz(
-    register __a0 JSContext *ctx,
-    register __d0 ULONG size)
+void * __ASM__ __SAVE_DS__ QJS_Mallocz(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, ULONG size))
 {
     return js_mallocz(ctx, (size_t)size);
 }
 
-__saveds __asm char *LIBQJS_Strdup(
-    register __a0 JSContext *ctx,
-    register __a1 const char *str)
+char * __ASM__ __SAVE_DS__ QJS_Strdup(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const char *str))
 {
     return js_strdup(ctx, str);
 }
 
-__saveds __asm void LIBQJS_FreeCStringRT(
-    register __a0 JSRuntime *rt,
-    register __a1 const char *ptr)
+void __ASM__ __SAVE_DS__ QJS_FreeCStringRT(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, const char *ptr))
 {
     JS_FreeCStringRT(rt, ptr);
 }
@@ -1603,11 +1574,11 @@ __saveds __asm void LIBQJS_FreeCStringRT(
  * Serialization (binary JSON)
  * ===================================================================== */
 
-__saveds __asm UBYTE *LIBQJS_WriteObject(
-    register __a0 JSContext *ctx,
-    register __a1 ULONG *psize,
-    register __a2 const JSValue *obj,
-    register __d0 int flags)
+UBYTE * __ASM__ __SAVE_DS__ QJS_WriteObject(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, ULONG *psize),
+    __REG__(a2, const JSValue *obj),
+    __REG__(d0, int flags))
 {
     size_t sz;
     UBYTE *p = (UBYTE *)JS_WriteObject(ctx, &sz, *obj, flags);
@@ -1615,12 +1586,12 @@ __saveds __asm UBYTE *LIBQJS_WriteObject(
     return p;
 }
 
-__saveds __asm void LIBQJS_ReadObject(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const UBYTE *buf,
-    register __d0 ULONG buf_len,
-    register __d1 int flags)
+void __ASM__ __SAVE_DS__ QJS_ReadObject(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const UBYTE *buf),
+    __REG__(d0, ULONG buf_len),
+    __REG__(d1, int flags))
 {
     *result = JS_ReadObject(ctx, buf, (size_t)buf_len, flags);
 }
@@ -1629,15 +1600,15 @@ __saveds __asm void LIBQJS_ReadObject(
  * Job queue
  * ===================================================================== */
 
-__saveds __asm int LIBQJS_IsJobPending(
-    register __a0 JSRuntime *rt)
+int __ASM__ __SAVE_DS__ QJS_IsJobPending(
+    __REG__(a0, JSRuntime *rt))
 {
     return JS_IsJobPending(rt);
 }
 
-__saveds __asm int LIBQJS_ExecutePendingJob(
-    register __a0 JSRuntime *rt,
-    register __a1 JSContext **pctx)
+int __ASM__ __SAVE_DS__ QJS_ExecutePendingJob(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, JSContext **pctx))
 {
     return JS_ExecutePendingJob(rt, pctx);
 }
@@ -1646,34 +1617,34 @@ __saveds __asm int LIBQJS_ExecutePendingJob(
  * Comparison
  * ===================================================================== */
 
-__saveds __asm int LIBQJS_IsEqual(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *op1,
-    register __a2 const JSValue *op2)
+int __ASM__ __SAVE_DS__ QJS_IsEqual(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *op1),
+    __REG__(a2, const JSValue *op2))
 {
     return JS_IsEqual(ctx, *op1, *op2);
 }
 
-__saveds __asm int LIBQJS_IsStrictEqual(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *op1,
-    register __a2 const JSValue *op2)
+int __ASM__ __SAVE_DS__ QJS_IsStrictEqual(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *op1),
+    __REG__(a2, const JSValue *op2))
 {
     return JS_IsStrictEqual(ctx, *op1, *op2);
 }
 
-__saveds __asm int LIBQJS_IsSameValue(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *op1,
-    register __a2 const JSValue *op2)
+int __ASM__ __SAVE_DS__ QJS_IsSameValue(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *op1),
+    __REG__(a2, const JSValue *op2))
 {
     return JS_IsSameValue(ctx, *op1, *op2);
 }
 
-__saveds __asm int LIBQJS_IsInstanceOf(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *val,
-    register __a2 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_IsInstanceOf(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *val),
+    __REG__(a2, const JSValue *obj))
 {
     return JS_IsInstanceOf(ctx, *val, *obj);
 }
@@ -1682,57 +1653,57 @@ __saveds __asm int LIBQJS_IsInstanceOf(
  * std/os library helpers
  * ===================================================================== */
 
-__saveds __asm void *LIBQJS_InitModuleStd(
-    register __a0 JSContext *ctx,
-    register __a1 const char *name)
+void * __ASM__ __SAVE_DS__ QJS_InitModuleStd(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const char *name))
 {
     return (void *)js_init_module_std(ctx, name);
 }
 
-__saveds __asm void *LIBQJS_InitModuleOs(
-    register __a0 JSContext *ctx,
-    register __a1 const char *name)
+void * __ASM__ __SAVE_DS__ QJS_InitModuleOs(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const char *name))
 {
     return (void *)js_init_module_os(ctx, name);
 }
 
-__saveds __asm void LIBQJS_StdAddHelpers(
-    register __a0 JSContext *ctx,
-    register __d0 int argc,
-    register __a1 char **argv)
+void __ASM__ __SAVE_DS__ QJS_StdAddHelpers(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, int argc),
+    __REG__(a1, char **argv))
 {
     js_std_add_helpers(ctx, argc, argv);
 }
 
-__saveds __asm void LIBQJS_StdInitHandlers(
-    register __a0 JSRuntime *rt)
+void __ASM__ __SAVE_DS__ QJS_StdInitHandlers(
+    __REG__(a0, JSRuntime *rt))
 {
     js_std_init_handlers(rt);
 }
 
-__saveds __asm void LIBQJS_StdFreeHandlers(
-    register __a0 JSRuntime *rt)
+void __ASM__ __SAVE_DS__ QJS_StdFreeHandlers(
+    __REG__(a0, JSRuntime *rt))
 {
     js_std_free_handlers(rt);
 }
 
-__saveds __asm int LIBQJS_StdLoop(
-    register __a0 JSContext *ctx)
+int __ASM__ __SAVE_DS__ QJS_StdLoop(
+    __REG__(a0, JSContext *ctx))
 {
     return js_std_loop(ctx);
 }
 
-__saveds __asm void LIBQJS_StdDumpError(
-    register __a0 JSContext *ctx)
+void __ASM__ __SAVE_DS__ QJS_StdDumpError(
+    __REG__(a0, JSContext *ctx))
 {
     js_std_dump_error(ctx);
 }
 
-__saveds __asm void LIBQJS_StdEvalBinary(
-    register __a0 JSContext *ctx,
-    register __a1 const UBYTE *buf,
-    register __d0 ULONG buf_len,
-    register __d1 int load_only)
+void __ASM__ __SAVE_DS__ QJS_StdEvalBinary(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const UBYTE *buf),
+    __REG__(d0, ULONG buf_len),
+    __REG__(d1, int load_only))
 {
     js_std_eval_binary(ctx, buf, (size_t)buf_len, load_only);
 }
@@ -1741,41 +1712,41 @@ __saveds __asm void LIBQJS_StdEvalBinary(
  * Miscellaneous
  * ===================================================================== */
 
-__saveds __asm const char *LIBQJS_GetVersion(void)
+const char * __ASM__ __SAVE_DS__ QJS_GetVersion(void)
 {
     return JS_GetVersion();
 }
 
-__saveds __asm void LIBQJS_ComputeMemoryUsage(
-    register __a0 JSRuntime *rt,
-    register __a1 JSMemoryUsage *s)
+void __ASM__ __SAVE_DS__ QJS_ComputeMemoryUsage(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, JSMemoryUsage *s))
 {
     JS_ComputeMemoryUsage(rt, s);
 }
 
-__saveds __asm JSAtom LIBQJS_GetScriptOrModuleName(
-    register __a0 JSContext *ctx,
-    register __d0 int n_stack_levels)
+JSAtom __ASM__ __SAVE_DS__ QJS_GetScriptOrModuleName(
+    __REG__(a0, JSContext *ctx),
+    __REG__(d0, int n_stack_levels))
 {
     return JS_GetScriptOrModuleName(ctx, n_stack_levels);
 }
 
-__saveds __asm void LIBQJS_SetDumpFlags(
-    register __a0 JSRuntime *rt,
-    register __d0 ULONG flags)
+void __ASM__ __SAVE_DS__ QJS_SetDumpFlags(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, ULONG flags))
 {
     JS_SetDumpFlags(rt, (uint64_t)flags);
 }
 
-__saveds __asm ULONG LIBQJS_GetGCThreshold(
-    register __a0 JSRuntime *rt)
+ULONG __ASM__ __SAVE_DS__ QJS_GetGCThreshold(
+    __REG__(a0, JSRuntime *rt))
 {
     return (ULONG)JS_GetGCThreshold(rt);
 }
 
-__saveds __asm void LIBQJS_SetGCThreshold(
-    register __a0 JSRuntime *rt,
-    register __d0 ULONG gc_threshold)
+void __ASM__ __SAVE_DS__ QJS_SetGCThreshold(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, ULONG gc_threshold))
 {
     JS_SetGCThreshold(rt, (size_t)gc_threshold);
 }
@@ -1784,34 +1755,34 @@ __saveds __asm void LIBQJS_SetGCThreshold(
  * Additional value operations
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_NewProxy(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *target,
-    register __a3 const JSValue *handler)
+void __ASM__ __SAVE_DS__ QJS_NewProxy(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *target),
+    __REG__(a3, const JSValue *handler))
 {
     *result = JS_NewProxy(ctx, *target, *handler);
 }
 
-__saveds __asm void LIBQJS_GetProxyTarget(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *proxy)
+void __ASM__ __SAVE_DS__ QJS_GetProxyTarget(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *proxy))
 {
     *result = JS_GetProxyTarget(ctx, *proxy);
 }
 
-__saveds __asm void LIBQJS_GetProxyHandler(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const JSValue *proxy)
+void __ASM__ __SAVE_DS__ QJS_GetProxyHandler(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const JSValue *proxy))
 {
     *result = JS_GetProxyHandler(ctx, *proxy);
 }
 
-__saveds __asm void LIBQJS_SetIsHTMLDDA(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj)
+void __ASM__ __SAVE_DS__ QJS_SetIsHTMLDDA(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj))
 {
     JS_SetIsHTMLDDA(ctx, *obj);
 }
@@ -1820,35 +1791,35 @@ __saveds __asm void LIBQJS_SetIsHTMLDDA(
  * Callbacks
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_SetInterruptHandler(
-    register __a0 JSRuntime *rt,
-    register __a1 JSInterruptHandler *cb,
-    register __a2 void *opaque)
+void __ASM__ __SAVE_DS__ QJS_SetInterruptHandler(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, JSInterruptHandler *cb),
+    __REG__(a2, void *opaque))
 {
     JS_SetInterruptHandler(rt, cb, opaque);
 }
 
-__saveds __asm void LIBQJS_SetModuleLoaderFunc(
-    register __a0 JSRuntime *rt,
-    register __a1 JSModuleNormalizeFunc *module_normalize,
-    register __a2 JSModuleLoaderFunc *module_loader,
-    register __a3 void *opaque)
+void __ASM__ __SAVE_DS__ QJS_SetModuleLoaderFunc(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, JSModuleNormalizeFunc *module_normalize),
+    __REG__(a2, JSModuleLoaderFunc *module_loader),
+    __REG__(a3, void *opaque))
 {
     JS_SetModuleLoaderFunc(rt, module_normalize, module_loader, opaque);
 }
 
-__saveds __asm void LIBQJS_SetCanBlock(
-    register __a0 JSRuntime *rt,
-    register __d0 int can_block)
+void __ASM__ __SAVE_DS__ QJS_SetCanBlock(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(d0, int can_block))
 {
     JS_SetCanBlock(rt, can_block);
 }
 
-__saveds __asm int LIBQJS_EnqueueJob(
-    register __a0 JSContext *ctx,
-    register __a1 JSJobFunc *job_func,
-    register __d0 int argc,
-    register __a2 JSValueConst *argv)
+int __ASM__ __SAVE_DS__ QJS_EnqueueJob(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSJobFunc *job_func),
+    __REG__(d0, int argc),
+    __REG__(a2, JSValueConst *argv))
 {
     return JS_EnqueueJob(ctx, job_func, argc, argv);
 }
@@ -1857,88 +1828,88 @@ __saveds __asm int LIBQJS_EnqueueJob(
  * Additional functions
  * ===================================================================== */
 
-__saveds __asm void LIBQJS_MarkValue(
-    register __a0 JSRuntime *rt,
-    register __a1 const JSValue *val,
-    register __a2 JS_MarkFunc *mark_func)
+void __ASM__ __SAVE_DS__ QJS_MarkValue(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, const JSValue *val),
+    __REG__(a2, JS_MarkFunc *mark_func))
 {
     JS_MarkValue(rt, *val, mark_func);
 }
 
-__saveds __asm int LIBQJS_AddRuntimeFinalizer(
-    register __a0 JSRuntime *rt,
-    register __a1 JSRuntimeFinalizer *finalizer,
-    register __a2 void *arg)
+int __ASM__ __SAVE_DS__ QJS_AddRuntimeFinalizer(
+    __REG__(a0, JSRuntime *rt),
+    __REG__(a1, JSRuntimeFinalizer *finalizer),
+    __REG__(a2, void *arg))
 {
     return JS_AddRuntimeFinalizer(rt, finalizer, arg);
 }
 
-__saveds __asm void LIBQJS_NewObjectFrom(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 int count,
-    register __a2 const JSAtom *props,
-    register __a3 const JSValue *values)
+void __ASM__ __SAVE_DS__ QJS_NewObjectFrom(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, int count),
+    __REG__(a2, const JSAtom *props),
+    __REG__(a3, const JSValue *values))
 {
     *result = JS_NewObjectFrom(ctx, count, props, values);
 }
 
-__saveds __asm void LIBQJS_NewObjectFromStr(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 int count,
-    register __a2 const char **props,
-    register __a3 const JSValue *values)
+void __ASM__ __SAVE_DS__ QJS_NewObjectFromStr(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, int count),
+    __REG__(a2, const char **props),
+    __REG__(a3, const JSValue *values))
 {
     *result = JS_NewObjectFromStr(ctx, count, props, values);
 }
 
-__saveds __asm void LIBQJS_NewArrayFrom(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __d0 int count,
-    register __a2 const JSValue *values)
+void __ASM__ __SAVE_DS__ QJS_NewArrayFrom(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(d0, int count),
+    __REG__(a2, const JSValue *values))
 {
     *result = JS_NewArrayFrom(ctx, count, values);
 }
 
-__saveds __asm int LIBQJS_SetLength(
-    register __a0 JSContext *ctx,
-    register __a1 const JSValue *obj,
-    register __d0 long len)
+int __ASM__ __SAVE_DS__ QJS_SetLength(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, const JSValue *obj),
+    __REG__(d0, long len))
 {
     return JS_SetLength(ctx, *obj, (int64_t)len);
 }
 
-__saveds __asm void LIBQJS_PrintValue(
-    register __a0 JSContext *ctx,
-    register __a1 JSPrintValueWrite *write_func,
-    register __a2 void *write_opaque,
-    register __a3 const JSValue *val,
-    register __d0 const JSPrintValueOptions *options)
+void __ASM__ __SAVE_DS__ QJS_PrintValue(
+    __REG__(a0, JSContext *ctx),
+    __REG__(a1, JSPrintValueWrite *write_func),
+    __REG__(a2, void *write_opaque),
+    __REG__(a3, const JSValue *val),
+    __REG__(d0, const JSPrintValueOptions *options))
 {
     JS_PrintValue(ctx, write_func, write_opaque, *val, options);
 }
 
-__saveds __asm void LIBQJS_Eval2(
-    register __a0 JSValue *result,
-    register __a1 JSContext *ctx,
-    register __a2 const char *input,
-    register __d0 ULONG input_len,
-    register __a3 JSEvalOptions *options)
+void __ASM__ __SAVE_DS__ QJS_Eval2(
+    __REG__(a0, JSValue *result),
+    __REG__(a1, JSContext *ctx),
+    __REG__(a2, const char *input),
+    __REG__(d0, ULONG input_len),
+    __REG__(a3, JSEvalOptions *options))
 {
     *result = JS_Eval2(ctx, input, (size_t)input_len, options);
 }
 
-__saveds __asm int LIBQJS_IsImmutableArrayBuffer(
-    register __a0 const JSValue *obj)
+int __ASM__ __SAVE_DS__ QJS_IsImmutableArrayBuffer(
+    __REG__(a0, const JSValue *obj))
 {
     return JS_IsImmutableArrayBuffer(*obj);
 }
 
-__saveds __asm int LIBQJS_SetImmutableArrayBuffer(
-    register __a0 const JSValue *obj,
-    register __d0 int immutable)
+int __ASM__ __SAVE_DS__ QJS_SetImmutableArrayBuffer(
+    __REG__(a0, const JSValue *obj),
+    __REG__(d0, int immutable))
 {
     return JS_SetImmutableArrayBuffer(*obj, immutable);
 }

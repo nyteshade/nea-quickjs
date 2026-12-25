@@ -505,8 +505,8 @@ _AMIGA_LIB_OUT="$_AMIGA_LIB_ROOT/libs"
 
 # amiga_compile_lib FILE [EXTRA_FLAGS...]
 # Compile a file for the shared library build.
-# Uses LIBCODE (shared library code generation) and NOSTACKCHECK.
-# FILE is relative to the library/src/ directory.
+# CLib39x LVOs use __SAVE_DS__; DATA=FARONLY keeps the engine's 32-bit
+# data references.  FILE is relative to the library/src/ directory.
 amiga_compile_lib() {
     _amiga_check_env || return 1
     local file="$1"; shift
@@ -519,7 +519,7 @@ amiga_compile_lib() {
         -V libsrc:"$_AMIGA_LIB_SRC" \
         sc:c/sc "libsrc:$file" \
         MATH=68881 DATA=FARONLY NOSTACKCHECK NOCHKABORT ABSFP IDLEN=80 \
-        IDIR=qjs: IDIR=inc: IDIR=sc:include \
+        IDIR=libsrc: IDIR=qjs: IDIR=inc: IDIR=sc:include \
         IDIR=sc:sdks/AmiSSL/Developer/include \
         IDIR=sc:sdks/netinclude NOICONS \
         "$@"
@@ -568,15 +568,11 @@ amiga_compile_lib_src() {
 
 # amiga_link_lib
 # Link all .o files into quickjs.library.
-# Uses libent.o + libinit.o startup (shared data — all openers share
-# the same data segment; safe because QuickJS allocates runtime state
-# on the heap via JS_NewRuntime, so each opener is isolated).
-#
-# LIBPREFIX _LIB strips "_LIB" from C symbols to match FD names:
-#   _LIBQJS_NewRuntime (SAS/C adds _) → QJS_NewRuntime
-#
-# LIBFD tells slink the function order from the FD file.
-# SD = shared data (single data section for all openers).
+# CLib39x: StartUp.o is first so LibStart is the hunk entry.  FuncTab
+# in StartUp.c is the jump table.  slink does not need libent.o, LIBFD,
+# or LIBPREFIX.  All openers share the same C data segment; QuickJS
+# allocates runtime state on the heap via JS_NewRuntime, so each opener
+# is isolated.
 amiga_link_lib() {
     _amiga_check_env || return 1
     mkdir -p "$_AMIGA_LIB_OUT"
@@ -587,11 +583,10 @@ amiga_link_lib() {
         -V qjs:"$_AMIGA_QJS_ROOT" \
         -V src:"$_AMIGA_SRC" \
         -V libsrc:"$_AMIGA_LIB_SRC" \
-        -V libfd:"$_AMIGA_LIB_FD" \
         -V libout:"$_AMIGA_LIB_OUT" \
         sc:c/slink \
-        FROM sc:lib/libent.o \
-        libsrc:quickjs_libinit.o \
+        FROM libsrc:StartUp.o \
+        libsrc:LibInit.o \
         libsrc:quickjs_library.o \
         qjs:quickjs.o qjs:quickjs-libc.o \
         qjs:libregexp.o qjs:libunicode.o qjs:dtoa.o \
@@ -599,8 +594,6 @@ amiga_link_lib() {
         qjs:gen/repl.o qjs:gen/standalone.o \
         TO libout:quickjs.library \
         LIB sc:lib/scnb.lib sc:lib/scm881nb.lib sc:lib/amiga.lib \
-        LIBPREFIX _LIB \
-        LIBFD libfd:quickjs_lib.fd \
         BATCH \
         NOICONS
 }
@@ -620,8 +613,9 @@ amiga_build_lib() {
     amiga_compile_lib_engine quickjs-libc.c CODE=FAR &&
     amiga_compile_lib_engine quickjs.c CODE=FAR &&
     amiga_compile_lib_src amiga_ssl.c MEMSIZE=HUGE IDLEN=80 &&
-    echo "==> quickjs.library: compiling library init + wrapper..." &&
-    amiga_compile_lib quickjs_libinit.c &&
+    echo "==> quickjs.library: compiling CLib39x startup + wrappers..." &&
+    amiga_compile_lib StartUp.c &&
+    amiga_compile_lib LibInit.c &&
     amiga_compile_lib quickjs_library.c &&
     echo "==> quickjs.library: linking..." &&
     amiga_link_lib &&

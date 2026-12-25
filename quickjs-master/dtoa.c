@@ -35,6 +35,12 @@
 #include "cutils.h"
 #include "dtoa.h"
 
+/* SAS/C has no 64-bit integers and needs the FPU digit code below.  AC
+ * defines __SASC too but has them, so it uses the exact upstream code. */
+#if defined(__SASC) && !defined(__AC__)
+#define DTOA_NO_INT64
+#endif
+
 /* 
    TODO:
    - simplify subnormal handling
@@ -614,7 +620,7 @@ size_t i32toa(char *buf, int32_t n)
 #ifdef USE_FAST_INT
 size_t u64toa(char *buf, uint64_t n)
 {
-#ifdef __SASC
+#ifdef DTOA_NO_INT64
     /* SAS/C: uint64_t is 32-bit, so always use the 32-bit path */
     return u32toa(buf, (uint32_t)n);
 #else
@@ -1032,7 +1038,7 @@ void js_dtoa_dump_stats(void)
 }
 #endif
 
-#ifdef __SASC
+#ifdef DTOA_NO_INT64
 /* -----------------------------------------------------------------------
  * SAS/C replacement implementations for js_dtoa_max_len, js_dtoa,
  * js_atod.
@@ -1423,7 +1429,7 @@ static int sasc_dtoa_frac(char *buf, double d, int n_digits)
    is enabled. */
 int js_dtoa_max_len(double d, int radix, int n_digits, int flags)
 {
-#ifdef __SASC
+#ifdef DTOA_NO_INT64
     /* Conservative upper bound: sign + 21 digits + '.' + "e+" + 4-digit
      * exp + NUL.  64 bytes covers all cases. */
     (void)d; (void)radix; (void)n_digits; (void)flags;
@@ -1478,7 +1484,7 @@ int js_dtoa_max_len(double d, int radix, int n_digits, int flags)
 #endif /* __SASC */
 }
 
-#ifndef __SASC  /* dtoa_malloc/dtoa_free only needed by the full js_dtoa */
+#ifndef DTOA_NO_INT64  /* dtoa_malloc/dtoa_free only needed by the full js_dtoa */
 #if defined(__SANITIZE_ADDRESS__) && 0
 static void *dtoa_malloc(uint64_t **pptr, size_t size)
 {
@@ -1507,7 +1513,7 @@ static void dtoa_free(void *ptr)
 int js_dtoa(char *buf, double d, int radix, int n_digits, int flags,
             JSDTOATempMem *tmp_mem)
 {
-#ifdef __SASC
+#ifdef DTOA_NO_INT64
     int fmt = flags & JS_DTOA_FORMAT_MASK;
     (void)tmp_mem;
 
@@ -1779,7 +1785,7 @@ static void mpb_mul1_base(mpb_t *r, limb_t radix_base, limb_t a)
 double js_atod(const char *str, const char **pnext, int radix, int flags,
                JSATODTempMem *tmp_mem)
 {
-#ifdef __SASC
+#ifdef DTOA_NO_INT64
     /* SAS/C replacement: use strtod() / strtoul() which call the 68881 FPU.
      * The full js_atod uses uint64_t for assembling the IEEE 754 bit
      * pattern, which is broken when uint64_t is 32-bit. */

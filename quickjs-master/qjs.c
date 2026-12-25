@@ -36,26 +36,16 @@
 #include "quickjs.h"
 #include "quickjs-libc.h"
 
-#ifdef __VBCC__
-/* AmigaOS port version — bump in step with library/vbcc/libraryconfig.h
- * LIBRARY_VERSION_STRING so --help and the $VER string agree. */
-#define AMIGA_PORT_VERSION "0.241"
-#define AMIGA_PORT_DATE    "15.11.2026"
-#define AMIGA_PORT_DATE_US "11/15/2026"
-/* AmigaOS version string — queryable via the "version" CLI command */
-static const char amiga_ver[] =
-    "$VER: qjs " AMIGA_PORT_VERSION " (" AMIGA_PORT_DATE ")";
-extern int amiga_force_color;
-#include <proto/dos.h>
-#include "amiga_compat_vbcc.h"
-
+#if defined(__VBCC__) || defined(__SASC) || defined(__AC__)
 /* The stack qjs gives itself when the Shell's is smaller: the "floor".
  *
- * vbcc's start-up code reads the variable __stack: if the stack the
- * program was started with is smaller than that many bytes, it
- * allocates a block of that size, moves to it with exec's StackSwap()
- * before main() runs, and moves back and frees it on exit. A Shell
- * whose Stack setting is already larger is left alone.
+ * vbcc, SAS/C and AC start-up code all read the variable __stack: if
+ * the stack the program was started with is smaller than that many
+ * bytes, it allocates a block of that size, moves to it with exec's
+ * StackSwap() before main() runs, and moves back and frees it on exit.
+ * A Shell whose Stack setting is already larger is left alone.  AC
+ * predefines __SASC; the __AC__ test is kept so a future AC that
+ * drops that SAS/C alias still gets the floor.
  *
  * 64 KB is what qjs itself and the engine need to get going. It used
  * to be 512 KB, because that block was all the stack JavaScript would
@@ -79,6 +69,20 @@ extern int amiga_force_color;
 #if QJS_OWN_STACK_SIZE > 0
 unsigned long __stack = QJS_OWN_STACK_SIZE;
 #endif
+#endif /* __VBCC__ || __SASC || __AC__ */
+
+#ifdef __VBCC__
+/* AmigaOS port version — bump in step with library/vbcc/libraryconfig.h
+ * LIBRARY_VERSION_STRING so --help and the $VER string agree. */
+#define AMIGA_PORT_VERSION "0.241"
+#define AMIGA_PORT_DATE    "15.11.2026"
+#define AMIGA_PORT_DATE_US "11/15/2026"
+/* AmigaOS version string — queryable via the "version" CLI command */
+static const char amiga_ver[] =
+    "$VER: qjs " AMIGA_PORT_VERSION " (" AMIGA_PORT_DATE ")";
+extern int amiga_force_color;
+#include <proto/dos.h>
+#include "amiga_compat_vbcc.h"
 
 #ifdef QJS_USE_LIBRARY
 /* When using the library, quickjs-libc functions are inside

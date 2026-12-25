@@ -48,6 +48,27 @@ int    pipe(int pipefd[2]);
 int    isatty(int fd);
 long   sysconf(int name);
 
+#if defined(__AC__)
+/* ac.lib has no POSIX descriptor layer; amiga_compat.c supplies these.
+ * SAS/C declares the same names in its own unistd.h, which this stub
+ * replaces only because -I include is first.  Keep the SAS/C path
+ * unchanged: those prototypes stay omitted unless AC is compiling. */
+int     open(const char *path, int flags, ...);
+int     close(int fd);
+int     read(int fd, void *buf, unsigned int count);
+int     write(int fd, const void *buf, unsigned int count);
+long    lseek(int fd, long offset, int whence);
+int     unlink(const char *path);
+int     rmdir(const char *path);
+char   *getcwd(char *buf, unsigned int size);
+int     chdir(const char *path);
+/* POSIX three-argument setenv; amiga_compat.c implements these via
+ * dos.library SetVar/DeleteVar.  AC's cclib prototypes use a two-argument
+ * setenv and are not on this include path. */
+int     setenv(const char *name, const char *value, int overwrite);
+int     unsetenv(const char *name);
+#endif
+
 /* fork/exec -- not available on AmigaOS; all return -1/ENOSYS */
 pid_t  fork(void);
 int    execv(const char *path, char *const argv[]);

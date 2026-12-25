@@ -134,7 +134,10 @@ static double js_two_pow_63(void)
 #endif
 
 #ifndef __GNUC__
+#ifndef __AC__
+/* AC's scanner drops __extension__; a #define of that name is rejected. */
 #define __extension__
+#endif
 #endif
 
 #ifndef NDEBUG
@@ -321,7 +324,7 @@ typedef struct JSValueLink {
 
 /* AmigaOS: the JavaScript stack grows in chained blocks, docs/STACK.md.
  * Build with -DQJS_NO_CHAINED_STACK to have the task's stack only. */
-#if defined(__VBCC__) && !defined(QJS_NO_CHAINED_STACK)
+#if (defined(__VBCC__) || defined(__AC__)) && !defined(QJS_NO_CHAINED_STACK)
 #define QJS_CHAINED_STACK 1
 #include "amiga/stack/stack-chain-types.h"
 #endif
@@ -1595,7 +1598,7 @@ static const JSClassExoticMethods js_module_ns_exotic_methods;
 
 static inline bool double_is_int32(double d)
 {
-#ifdef __SASC
+#if defined(__SASC) && !defined(__AC__)
     /* SAS/C: no real 64-bit integers; fall back to floating-point check */
     if (d != d) return 0; /* NaN */
     if (d < -2147483648.0 || d > 2147483647.0) return 0;
@@ -14333,7 +14336,7 @@ static __exception int JS_ToArrayLengthFree(JSContext *ctx, uint32_t *plen,
     return 0;
 }
 
-#ifdef __SASC
+#if defined(__SASC) && !defined(__AC__)
 /* SAS/C int64_t is 32-bit; (1<<53)-1 overflows to -1, breaking length clamps.
  * Use INT32_MAX (2^31-1); Amiga arrays can't exceed 2 GB anyway. */
 #define MAX_SAFE_INTEGER 2147483647L
@@ -48254,7 +48257,7 @@ static double js_math_sign(double a)
 
 static double js_math_round(double a)
 {
-#ifdef __SASC
+#if defined(__SASC) && !defined(__AC__)
     /* SAS/C: uint64_t is 32-bit, so all 64-bit bit manipulation
      * in the upstream version is broken. Use C library round(). */
     return round(a);
@@ -61795,7 +61798,7 @@ int JS_AddIntrinsicWeakRef(JSContext *ctx)
 
 static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
 {
-    JSWeakRefRecord *wr, *wr_next;
+    JSWeakRefRecord *wr;
     JSWeakRefData *wrd;
     JSMapRecord *mr;
     JSMapState *s;
@@ -61820,8 +61823,8 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
             s->record_count--;
             break;
         case JS_WEAK_REF_KIND_WEAK_REF:
-            wrd = wr->u.weak_ref_data;
-            wrd->target = JS_UNDEFINED;
+            /* the target stays set: js_weakref_finalizer() needs it to
+               find the record if the WeakRef is freed in the second pass */
             break;
         case JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY:
         case JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_TOKEN:
@@ -61831,10 +61834,12 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
         }
     }
 
-    /* second pass to free the values to avoid modifying the weak
-       reference list while traversing it. */
-    for(wr = *first_weak_ref; wr != NULL; wr = wr_next) {
-        wr_next = wr->next_weak_ref;
+    /* second pass to free the values. Each record leaves the list before
+       it is handled: freeing a value can run a finalizer that removes and
+       frees other records of this same list (a WeakMap value that is a
+       FinalizationRegistry watching the same key, tests/bug1352.js). */
+    while ((wr = *first_weak_ref) != NULL) {
+        *first_weak_ref = wr->next_weak_ref;
         switch(wr->kind) {
         case JS_WEAK_REF_KIND_MAP:
             mr = wr->u.map_record;
@@ -61898,8 +61903,6 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
         }
         js_free_rt(rt, wr);
     }
-
-    *first_weak_ref = NULL; /* fail safe */
 }
 
 static bool is_valid_weakref_target(JSValueConst val)

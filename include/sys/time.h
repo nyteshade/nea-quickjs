@@ -24,4 +24,9 @@ struct timezone {
 
 int gettimeofday(struct timeval *tv, void *tz);
 
+/* Implemented in amiga_compat.c.  SAS/C may declare this itself; the
+ * prototype is repeated here so AC, which has no sys/time.h of its own
+ * on the SAS/C stub path, still sees a declaration. */
+int utimes(const char *path, const void *times);
+
 #endif /* _SYS_TIME_H */
