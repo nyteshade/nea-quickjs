@@ -166,14 +166,15 @@ static inline JSValueConst *vc(JSValue *vals)
     return (JSValueConst *)vals;
 }
 
+#ifdef JS_CHECK_JSVALUE
 static inline JSValue unsafe_unconst(JSValueConst v)
 {
-#ifdef JS_CHECK_JSVALUE
     return (JSValue)v;
-#else
-    return v;
-#endif
 }
+#else
+/* the same type: not a function, which is a call where nothing is inlined */
+#define unsafe_unconst(v) (v)
+#endif
 
 static inline JSValueConst safe_const(JSValue v)
 {
@@ -328,9 +329,9 @@ typedef struct JSValueLink {
 #define QJS_CHAINED_STACK 1
 #include "amiga/stack/stack-chain-types.h"
 #endif
-/* vbcc has no alloca(): function frames come from an arena,
- * amiga/stack/frame-arena.h. */
-#if defined(__VBCC__)
+/* vbcc, SAS/C and AC have no alloca(): function frames come from an
+ * arena, amiga/stack/frame-arena.h. */
+#if defined(__VBCC__) || defined(__SASC)
 #define QJS_FRAME_ARENA 1
 #include "amiga/stack/frame-arena-types.h"
 #endif
@@ -2108,7 +2109,7 @@ static inline bool js_check_stack_overflow(JSRuntime *rt, size_t alloca_size)
  *     ...
  *     js_frame_free(rt, buf);          on every way out
  *
- * Everywhere but under vbcc this is alloca() and the free is nothing.
+ * With a compiler that has alloca() this is it, and the free is nothing.
  * js_frame_stack_need(n) is what such a frame takes from the C stack,
  * for the stack checks. */
 #ifdef QJS_FRAME_ARENA
@@ -17907,8 +17908,17 @@ static bool needs_backtrace(JSValue exc)
    every use by 10 per enclosing loop, do/while(0) included, and the macro temporaries
    then take the address registers away from pc.  vbcc -O0/-O1 does not
    inline, and every by-value JSValue argument costs a 16-byte byte-loop push. */
+#if defined(__VBCC__)
 static int32_t qfi_mulv(__reg("d0") int32_t a, __reg("d1") int32_t b, __reg("a0") char *ov) =
     "\tmuls.l\td1,d0\n\tsvs\t(a0)\n";
+#else
+static int32_t qfi_mulv(int32_t a, int32_t b, char *ov)
+{
+    int64_t r = (int64_t)a * b;
+    *ov = (int32_t)r != r;
+    return (int32_t)r;
+}
+#endif
 #ifdef QJS_INTERP_PRIME_VARBUF
 #define QFI_PRIME opcode = 0; qfi_y = opcode; opcode = qfi_y; qfi_y = opcode; var_buf = var_buf;
 #else

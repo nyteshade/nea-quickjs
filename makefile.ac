@@ -97,7 +97,7 @@ NETINC  = $(NDK)/SANA+RoadshowTCP-IP/netinclude
 # cclib stat.h.  include/ follows for amiga_compat.h and the SAS/C
 # stdint substitutes.  SYSINC is empty on the Amiga: AC searches
 # AC:Include itself.  SAS/C's own IDIR list does not mention include/ac.
-INCBASE = -I include/ac -I $(INCLUDE) -I $(QJS) -I $(SRC) -I $(AMISSL) $(SYSINC) \
+INCBASE = -I include/ac -I $(INCLUDE) -I $(QJS) -I $(SRC) -I library -I $(AMISSL) $(SYSINC) \
           -I $(HINC) -I $(NETINC)
 
 ACFLAGS = -q -c -code=far -data=far -cpu=$(ACCPU)
@@ -105,6 +105,11 @@ CFLAGS_FPU  = $(ACFLAGS) -math=68881 -fpstrict $(INCBASE)
 CFLAGS_SOFT = $(ACFLAGS) $(INCBASE)
 # library/src holds compiler.h, StartUp headers, and qjs_funcs.h.
 CFLAGS_LIB  = $(CFLAGS_FPU) -I $(LIBSRC)
+
+# The interpreter loop, as in library/vbcc/Makefile: helpers as macros and
+# int32 fast paths (2 to 4 times faster), and integer "/" and "%".  It makes
+# JS_CallInternal larger than 32K, which needs AC of 25.12.2026 or later.
+QJS_INTERP_FLAGS = -DQJS_INTERP_FAST=2 -DQJS_INTERP_INT_DIV
 
 ASFLAGS     = -q -c68020
 ASFLAGS_FPU = $(ASFLAGS) -c68881
@@ -173,7 +178,7 @@ $(eval $(call AS_RULE,$(OBJLIB),qjs_entry_asm,$(LIBSRC)/qjs_entry.s,$(ASFLAGS)))
 
 # Engine and CLI objects, FPU
 $(eval $(call CC_RULE,$(OBJFPU),qjs,$(QJS)/qjs.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
-$(eval $(call CC_RULE,$(OBJFPU),quickjs,$(QJS)/quickjs.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),quickjs,$(QJS)/quickjs.c,$(CFLAGS_FPU) $(QJS_INTERP_FLAGS),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJFPU),quickjs-libc,$(QJS)/quickjs-libc.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJFPU),dtoa,$(QJS)/dtoa.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJFPU),libregexp,$(QJS)/libregexp.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
@@ -185,7 +190,7 @@ $(eval $(call CC_RULE,$(OBJFPU),amiga_ssl,$(SRC)/amiga_ssl.c,$(CFLAGS_FPU),$(ASF
 
 # Soft-float qjs is 68020 only, matching amiga_build_soft
 $(eval $(call CC_RULE,$(OBJSOFT),qjs,$(QJS)/qjs.c,$(CFLAGS_SOFT),$(ASFLAGS)))
-$(eval $(call CC_RULE,$(OBJSOFT),quickjs,$(QJS)/quickjs.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),quickjs,$(QJS)/quickjs.c,$(CFLAGS_SOFT) $(QJS_INTERP_FLAGS),$(ASFLAGS)))
 $(eval $(call CC_RULE,$(OBJSOFT),quickjs-libc,$(QJS)/quickjs-libc.c,$(CFLAGS_SOFT),$(ASFLAGS)))
 $(eval $(call CC_RULE,$(OBJSOFT),dtoa,$(QJS)/dtoa.c,$(CFLAGS_SOFT),$(ASFLAGS)))
 $(eval $(call CC_RULE,$(OBJSOFT),libregexp,$(QJS)/libregexp.c,$(CFLAGS_SOFT),$(ASFLAGS)))
@@ -201,7 +206,7 @@ $(eval $(call CC_RULE,$(OBJLIB),StartUp,$(LIBSRC)/StartUp.c,$(CFLAGS_LIB),$(ASFL
 $(eval $(call CC_RULE,$(OBJLIB),LibInit,$(LIBSRC)/LibInit.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJLIB),quickjs_library,$(LIBSRC)/quickjs_library.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJLIB),qjs_libcrt,$(LIBSRC)/qjs_libcrt.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
-$(eval $(call CC_RULE,$(OBJLIB),quickjs,$(QJS)/quickjs.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),quickjs,$(QJS)/quickjs.c,$(CFLAGS_LIB) $(QJS_INTERP_FLAGS),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJLIB),quickjs-libc,$(QJS)/quickjs-libc.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJLIB),dtoa,$(QJS)/dtoa.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
 $(eval $(call CC_RULE,$(OBJLIB),libregexp,$(QJS)/libregexp.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
