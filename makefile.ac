@@ -1,0 +1,282 @@
+#
+# makefile.ac - nea-quickjs SAS/C sources built with AC, A68k and ALink
+#
+# AC predefines __SASC, so this compiles the SAS/C tree, not library/vbcc:
+#   quickjs-master/{qjs,quickjs,quickjs-libc,dtoa,libregexp,libunicode}.c
+#   quickjs-master/gen/{repl,standalone}.c
+#   src/{amiga_compat,amiga_ssl}.c
+#   library/src/{StartUp,LibInit,quickjs_library}.c
+#
+# Same products as bin/amiga-env.sh:
+#   qjs.020 / qjs.soft.020 / qjs.040 / qjs.060
+#   quickjs.library
+#
+#   AmigaOS:  make -f makefile.ac
+#             make -f makefile.ac 040
+#             make -f makefile.ac soft
+#             make -f makefile.ac lib
+#             Needs AC:C/AC, AC:C/A68k, AC:C/ALink and GNU make.
+#             Runtime is AC:lib/c.o, AC:lib/ac.lib and AC:lib/ma.lib.
+#             AC: is the only assign.
+#
+#   Host:     make -f makefile.ac HOST=1
+#
+# SAS/C flags mapped onto AC:
+#   MATH=68881     -math=68881 -fpstrict
+#   DATA=FARONLY   -data=far   (AC default)
+#   CODE=FAR       -code=far   (engine is larger than a 32K hunk)
+#   CPU=68040/060  -cpu=68040  (AC has no 68060 scheduler)
+#   NOSTACKCHECK   default; -S would turn checking on
+#
+# AC wants a space after -I.  GNU make already defines AS and LD, so
+# those two are assigned with = rather than ?=.
+# AmigaDOS uses / as the parent directory, so paths stay drawer-relative.
+# AmigaDOS Echo treats TO as its own output-file keyword, so the ALink
+# WITH line that names the target is written as echo "TO $@".
+#
+
+CPU    ?= 68020
+
+ifeq ($(CPU),68020)
+CPU_TAG = 020
+ACCPU  = 68020
+endif
+ifeq ($(CPU),68040)
+CPU_TAG = 040
+ACCPU  = 68040
+endif
+ifeq ($(CPU),68060)
+CPU_TAG = 060
+ACCPU  = 68040
+endif
+
+QJS      = quickjs-master
+INCLUDE  = include
+SRC      = src
+LIBSRC   = library/src
+AMISSL   = sdks/AmiSSL-v5.26-SDK/Developer/include
+
+ifeq ($(HOST),)
+# ---- AmigaOS ----------------------------------------------------------
+AC      ?= AC:C/AC
+AS       = AC:C/A68k
+LD       = AC:C/ALink
+NDK     ?= sdks/NDK3.2R4
+ACLIB   ?= AC:lib/ac.lib
+ACCO    ?= AC:lib/c.o
+MALIB   ?= AC:lib/ma.lib
+RM       = delete quiet
+RMDIR    = delete quiet all
+MKDIR    = makedir
+SYSINC   =
+else
+# ---- host cross build -------------------------------------------------
+ACDIR   ?= ../../../ToolChain/github/TCC/src/ac
+AC      ?= $(ACDIR)/AC
+AS       = $(ACDIR)/build/host-tools/A68k
+LD       = $(ACDIR)/build/host-tools/alink
+NDK     ?= sdks/NDK3.2R4
+ACLIB   ?= $(ACDIR)/build/dist/AC/lib/ac.lib
+ACCO    ?= $(ACDIR)/build/dist/AC/lib/c.o
+MALIB   ?= $(ACDIR)/build/dist/AC/lib/ma.lib
+RM       = rm -f
+RMDIR    = rm -rf
+MKDIR    = mkdir -p
+SYSINC   = -I $(ACDIR)/build/dist/AC/Include -I $(ACDIR)/src/include
+endif
+
+OBJROOT = obj-ac
+OBJFPU  = $(OBJROOT)/$(CPU_TAG)fpu
+OBJSOFT = $(OBJROOT)/soft
+OBJLIB  = $(OBJROOT)/lib
+HINC    = $(NDK)/Include_H
+NETINC  = $(NDK)/SANA+RoadshowTCP-IP/netinclude
+
+# SAS/C IDIR=qjs: IDIR=inc: plus AmiSSL and the Roadshow netinclude.
+# include/ac comes first so AC finds our sys/stat.h instead of AC's
+# cclib stat.h.  include/ follows for amiga_compat.h and the SAS/C
+# stdint substitutes.  SYSINC is empty on the Amiga: AC searches
+# AC:Include itself.  SAS/C's own IDIR list does not mention include/ac.
+INCBASE = -I include/ac -I $(INCLUDE) -I $(QJS) -I $(SRC) -I library -I $(AMISSL) $(SYSINC) \
+          -I $(HINC) -I $(NETINC)
+
+ACFLAGS = -q -c -code=far -data=far -cpu=$(ACCPU)
+CFLAGS_FPU  = $(ACFLAGS) -math=68881 -fpstrict $(INCBASE)
+CFLAGS_SOFT = $(ACFLAGS) $(INCBASE)
+# library/src holds compiler.h, StartUp headers, and qjs_funcs.h.
+CFLAGS_LIB  = $(CFLAGS_FPU) -I $(LIBSRC)
+
+# The interpreter loop, as in library/vbcc/Makefile: helpers as macros and
+# int32 fast paths (2 to 4 times faster), and integer "/" and "%".  It makes
+# JS_CallInternal larger than 32K, which needs AC of 25.12.2026 or later.
+QJS_INTERP_FLAGS = -DQJS_INTERP_FAST=2 -DQJS_INTERP_INT_DIV
+
+ASFLAGS     = -q -c68020
+ASFLAGS_FPU = $(ASFLAGS) -c68881
+
+define nl
+
+
+endef
+
+.PHONY: all cli soft lib 020 040 060 clean
+
+# Default matches a typical SAS/C session: 020 FPU qjs, plus the library.
+all: cli lib
+
+cli: $(OBJROOT)/qjs.$(CPU_TAG)
+
+soft: $(OBJROOT)/qjs.soft.020
+
+lib: $(OBJROOT)/quickjs.library
+
+020:
+	$(MAKE) -f makefile.ac CPU=68020 $(if $(HOST),HOST=$(HOST)) cli soft lib
+
+040:
+	$(MAKE) -f makefile.ac CPU=68040 $(if $(HOST),HOST=$(HOST)) cli
+
+060:
+	$(MAKE) -f makefile.ac CPU=68060 $(if $(HOST),HOST=$(HOST)) cli
+
+$(OBJROOT):
+	-$(MKDIR) $(OBJROOT)
+
+$(OBJFPU): | $(OBJROOT)
+	-$(MKDIR) $(OBJFPU)
+
+$(OBJSOFT): | $(OBJROOT)
+	-$(MKDIR) $(OBJSOFT)
+
+$(OBJLIB): | $(OBJROOT)
+	-$(MKDIR) $(OBJLIB)
+
+# ----------------------------------------------------------------------
+# Compile one C file: AC writes assembly, A68k writes the object.
+# ----------------------------------------------------------------------
+define CC_RULE
+$(1)/$(2).o: $(3) | $(1)
+	$(AC) $(4) -o $(1)/$(2).s $(3)
+	$(AS) $(1)/$(2).s $(5) -o$(1)/$(2).o
+endef
+
+# Assemble one A68k source.
+define AS_RULE
+$(1)/$(2).o: $(3) | $(1)
+	$(AS) $(3) $(4) -o$(1)/$(2).o
+endef
+
+# The growable JavaScript stack (QJS_CHAINED_STACK): the AmigaOS side.
+$(eval $(call CC_RULE,$(OBJFPU),qjs_stack_chunk,$(SRC)/qjs_stack_chunk_ac.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJSOFT),qjs_stack_chunk,$(SRC)/qjs_stack_chunk_ac.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJLIB),qjs_stack_chunk,$(SRC)/qjs_stack_chunk_ac.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call AS_RULE,$(OBJFPU),qjs_stack_switch,$(SRC)/qjs_stack_switch_ac.s,$(ASFLAGS)))
+$(eval $(call AS_RULE,$(OBJSOFT),qjs_stack_switch,$(SRC)/qjs_stack_switch_ac.s,$(ASFLAGS)))
+$(eval $(call AS_RULE,$(OBJLIB),qjs_stack_switch,$(SRC)/qjs_stack_switch_ac.s,$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJLIB),qjs_entry,$(LIBSRC)/qjs_entry.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call AS_RULE,$(OBJLIB),qjs_entry_asm,$(LIBSRC)/qjs_entry.s,$(ASFLAGS)))
+
+# Engine and CLI objects, FPU
+$(eval $(call CC_RULE,$(OBJFPU),qjs,$(QJS)/qjs.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),quickjs,$(QJS)/quickjs.c,$(CFLAGS_FPU) $(QJS_INTERP_FLAGS),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),quickjs-libc,$(QJS)/quickjs-libc.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),dtoa,$(QJS)/dtoa.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),libregexp,$(QJS)/libregexp.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),libunicode,$(QJS)/libunicode.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),repl,$(QJS)/gen/repl.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),standalone,$(QJS)/gen/standalone.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),amiga_compat,$(SRC)/amiga_compat.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJFPU),amiga_ssl,$(SRC)/amiga_ssl.c,$(CFLAGS_FPU),$(ASFLAGS_FPU)))
+
+# Soft-float qjs is 68020 only, matching amiga_build_soft
+$(eval $(call CC_RULE,$(OBJSOFT),qjs,$(QJS)/qjs.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),quickjs,$(QJS)/quickjs.c,$(CFLAGS_SOFT) $(QJS_INTERP_FLAGS),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),quickjs-libc,$(QJS)/quickjs-libc.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),dtoa,$(QJS)/dtoa.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),libregexp,$(QJS)/libregexp.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),libunicode,$(QJS)/libunicode.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),repl,$(QJS)/gen/repl.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),standalone,$(QJS)/gen/standalone.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),amiga_compat,$(SRC)/amiga_compat.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+$(eval $(call CC_RULE,$(OBJSOFT),amiga_ssl,$(SRC)/amiga_ssl.c,$(CFLAGS_SOFT),$(ASFLAGS)))
+
+# Library objects: CLib39x StartUp/LibInit, then the LVO wrappers and engine.
+# StartUp.o is first in the link so LibStart is the hunk entry.
+$(eval $(call CC_RULE,$(OBJLIB),StartUp,$(LIBSRC)/StartUp.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),LibInit,$(LIBSRC)/LibInit.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),quickjs_library,$(LIBSRC)/quickjs_library.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),qjs_libcrt,$(LIBSRC)/qjs_libcrt.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),quickjs,$(QJS)/quickjs.c,$(CFLAGS_LIB) $(QJS_INTERP_FLAGS),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),quickjs-libc,$(QJS)/quickjs-libc.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),dtoa,$(QJS)/dtoa.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),libregexp,$(QJS)/libregexp.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),libunicode,$(QJS)/libunicode.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),repl,$(QJS)/gen/repl.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),standalone,$(QJS)/gen/standalone.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),amiga_compat,$(SRC)/amiga_compat.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+$(eval $(call CC_RULE,$(OBJLIB),amiga_ssl,$(SRC)/amiga_ssl.c,$(CFLAGS_LIB),$(ASFLAGS_FPU)))
+
+CLI_OBJS = \
+	$(OBJFPU)/qjs.o $(OBJFPU)/quickjs.o $(OBJFPU)/quickjs-libc.o \
+	$(OBJFPU)/libregexp.o $(OBJFPU)/libunicode.o $(OBJFPU)/dtoa.o \
+	$(OBJFPU)/amiga_compat.o $(OBJFPU)/amiga_ssl.o \
+	$(OBJFPU)/repl.o $(OBJFPU)/standalone.o \
+	$(OBJFPU)/qjs_stack_chunk.o $(OBJFPU)/qjs_stack_switch.o
+
+SOFT_OBJS = \
+	$(OBJSOFT)/qjs.o $(OBJSOFT)/quickjs.o $(OBJSOFT)/quickjs-libc.o \
+	$(OBJSOFT)/libregexp.o $(OBJSOFT)/libunicode.o $(OBJSOFT)/dtoa.o \
+	$(OBJSOFT)/amiga_compat.o $(OBJSOFT)/amiga_ssl.o \
+	$(OBJSOFT)/repl.o $(OBJSOFT)/standalone.o \
+	$(OBJSOFT)/qjs_stack_chunk.o $(OBJSOFT)/qjs_stack_switch.o
+
+LIB_OBJS = \
+	$(OBJLIB)/StartUp.o $(OBJLIB)/LibInit.o $(OBJLIB)/quickjs_library.o \
+	$(OBJLIB)/qjs_libcrt.o \
+	$(OBJLIB)/quickjs.o $(OBJLIB)/quickjs-libc.o \
+	$(OBJLIB)/libregexp.o $(OBJLIB)/libunicode.o $(OBJLIB)/dtoa.o \
+	$(OBJLIB)/amiga_compat.o $(OBJLIB)/amiga_ssl.o \
+	$(OBJLIB)/repl.o $(OBJLIB)/standalone.o \
+	$(OBJLIB)/qjs_stack_chunk.o $(OBJLIB)/qjs_stack_switch.o \
+	$(OBJLIB)/qjs_entry.o $(OBJLIB)/qjs_entry_asm.o
+
+# SAS/C: slink c.o objs LIB scnb.lib scm881nb.lib amiga.lib
+# AC:    c.o objs LIBRARY ac.lib ma.lib
+$(OBJROOT)/qjs.$(CPU_TAG): $(CLI_OBJS)
+	echo FROM >$(OBJFPU)/link.with
+	echo $(ACCO) >>$(OBJFPU)/link.with
+	$(foreach o,$(CLI_OBJS),echo $(o) >>$(OBJFPU)/link.with$(nl))
+	echo LIBRARY >>$(OBJFPU)/link.with
+	echo $(ACLIB) >>$(OBJFPU)/link.with
+	echo $(MALIB) >>$(OBJFPU)/link.with
+	echo "TO $@" >>$(OBJFPU)/link.with
+	echo NODEBUG >>$(OBJFPU)/link.with
+	$(LD) WITH $(OBJFPU)/link.with
+
+$(OBJROOT)/qjs.soft.020: $(SOFT_OBJS)
+	echo FROM >$(OBJSOFT)/link.with
+	echo $(ACCO) >>$(OBJSOFT)/link.with
+	$(foreach o,$(SOFT_OBJS),echo $(o) >>$(OBJSOFT)/link.with$(nl))
+	echo LIBRARY >>$(OBJSOFT)/link.with
+	echo $(ACLIB) >>$(OBJSOFT)/link.with
+	echo $(MALIB) >>$(OBJSOFT)/link.with
+	echo "TO $@" >>$(OBJSOFT)/link.with
+	echo NODEBUG >>$(OBJSOFT)/link.with
+	$(LD) WITH $(OBJSOFT)/link.with
+
+# CLib39x: FuncTab in StartUp.c is the jump table.  No libent.o, LIBFD,
+# or LIBPREFIX.  The FD file stays the caller ABI (pragmas / proto).
+# qjs_libcrt.o supplies exit/abort/atexit and the ac.lib shutdown hooks
+# so ALink never pulls ac.lib's startup.o (_main / __ac_unwind).
+$(OBJROOT)/quickjs.library: $(LIB_OBJS)
+	echo FROM >$(OBJLIB)/link.with
+	$(foreach o,$(LIB_OBJS),echo $(o) >>$(OBJLIB)/link.with$(nl))
+	echo LIBRARY >>$(OBJLIB)/link.with
+	echo $(ACLIB) >>$(OBJLIB)/link.with
+	echo $(MALIB) >>$(OBJLIB)/link.with
+	echo "TO $@" >>$(OBJLIB)/link.with
+	echo NODEBUG >>$(OBJLIB)/link.with
+	$(LD) WITH $(OBJLIB)/link.with
+
+clean:
+	-$(RMDIR) $(OBJROOT)

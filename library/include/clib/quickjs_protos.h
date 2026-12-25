@@ -13,7 +13,7 @@
 **
 **  CALLING CONVENTIONS (read this first):
 **
-**  1. JSValue is a 12-byte struct on 68k. It cannot be returned in
+**  1. JSValue is a 16-byte struct on 68k. It cannot be returned in
 **     registers, so functions that upstream return JSValue instead
 **     take a pointer to caller-allocated storage as the FIRST argument:
 **
@@ -74,7 +74,7 @@ typedef unsigned long JSClassID;     /* class identifier (uint32) */
 typedef unsigned long JSAtom;        /* interned string ID (uint32) */
 
 /*
-** JSValue — the universal JavaScript value type (12 bytes on 68k).
+** JSValue — the universal JavaScript value type (16 bytes on 68k).
 **
 ** You generally treat this as opaque. Use QJS_NewInt32(), QJS_NewString(),
 ** etc. to create values, and QJS_ToInt32(), QJS_ToCString() etc. to
@@ -93,8 +93,9 @@ typedef union JSValueUnion {
 
 typedef struct JSValue {
     JSValueUnion u;      /* value payload (8 bytes) */
-    long tag;            /* type tag (4 bytes)      */
-} JSValue;
+    long tag_hi;         /* type tag is an int64_t in the engine: */
+    long tag;            /* high and low longs (8 bytes in all)   */
+} JSValue;               /* 16 bytes: must match quickjs.h        */
 
 /* JSValueConst is the same type; the "const" is a documentation hint */
 #define JSValueConst JSValue
@@ -175,8 +176,64 @@ typedef struct JSClassDef {
     void *exotic;  /* JSExoticMethods * */
 } JSClassDef;
 
-/* C function list entry (opaque, use JS_CFUNC_* macros) */
-typedef struct JSCFunctionListEntry JSCFunctionListEntry;
+/* Property flags used by JSCFunctionListEntry and DefineProperty*. */
+#define JS_PROP_CONFIGURABLE  (1 << 0)
+#define JS_PROP_WRITABLE      (1 << 1)
+#define JS_PROP_ENUMERABLE    (1 << 2)
+#define JS_PROP_C_W_E         (JS_PROP_CONFIGURABLE|JS_PROP_WRITABLE|JS_PROP_ENUMERABLE)
+
+/* JSCFunctionEnum values — must match the library's quickjs.h. */
+#define JS_CFUNC_generic                   0
+#define JS_CFUNC_generic_magic             1
+#define JS_CFUNC_constructor               2
+#define JS_CFUNC_constructor_magic         3
+#define JS_CFUNC_constructor_or_func       4
+#define JS_CFUNC_constructor_or_func_magic 5
+#define JS_CFUNC_f_f                       6
+#define JS_CFUNC_f_f_f                     7
+#define JS_CFUNC_getter                    8
+#define JS_CFUNC_setter                    9
+#define JS_CFUNC_getter_magic             10
+#define JS_CFUNC_setter_magic             11
+#define JS_CFUNC_iterator_next            12
+
+#define JS_DEF_CFUNC          0
+#define JS_DEF_CGETSET        1
+#define JS_DEF_CGETSET_MAGIC  2
+#define JS_DEF_PROP_STRING    3
+#define JS_DEF_PROP_INT32     4
+#define JS_DEF_PROP_INT64     5
+#define JS_DEF_PROP_DOUBLE    6
+#define JS_DEF_PROP_UNDEFINED 7
+#define JS_DEF_OBJECT         8
+#define JS_DEF_ALIAS          9
+#define JS_DEF_PROP_SYMBOL   10
+#define JS_DEF_PROP_BOOL     11
+
+/*
+ * Layout matches the AC/SAS library build (__SASC): length/cproto sit
+ * outside the union so SetPropertyFunctionList reads the same offsets
+ * the engine was compiled with.
+ */
+typedef struct JSCFunctionListEntry {
+    const char *name;
+    unsigned char prop_flags;
+    unsigned char def_type;
+    short magic;
+    unsigned char length;
+    unsigned char cproto;
+    unsigned short _pad;
+    union {
+        struct { void *_w0; void *_w1; } raw;
+        struct { void *generic; } cfunc;
+        struct { void *get; void *set; } getset;
+        struct { const char *name; int base; } alias;
+        struct { const struct JSCFunctionListEntry *tab; int len; } prop_list;
+        const char *str;
+        long i32;
+        double f64;
+    } u;
+} JSCFunctionListEntry;
 
 /* Eval options */
 typedef struct JSEvalOptions JSEvalOptions;

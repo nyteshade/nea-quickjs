@@ -16,12 +16,33 @@
  * quickjs-libc.c. Defined here so standalone apps link without qjs.o. */
 int amiga_force_color = 0;
 
+/* quickjs-libc.c asks this after js_std_exit() so a shared library can
+ * skip dumping the InternalError used to unwind the event loop.  The
+ * vbcc library implements it in sharedlib_stdio.c.  The SAS/C and AC
+ * CLI, and the CLib39x library objects in this makefile, have no
+ * such flag: exit() ends the process, so the dump path stays live. */
+int sharedlib_exit_requested(void)
+{
+    return 0;
+}
+
 /* Standard C headers */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
 #include <signal.h>         /* raise(), SIGINT */
+#if defined(__AC__)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <stdarg.h>
+#include <dos/dosextens.h>
+
+/* Descriptor helpers used by pipe() and isatty() above the definitions. */
+static int ac_fd_attach(BPTR fh);
+static BPTR ac_fd_bptr(int fd);
+int close(int fd);
+#endif
 
 /* -----------------------------------------------------------------------
  * gettimeofday() via AmigaOS DateStamp (50Hz resolution)
@@ -111,14 +132,41 @@ int pipe(int pipefd[2])
     fh_read = Open((STRPTR)pipe_name, MODE_OLDFILE);
     if (!fh_read) { Close(fh_write); errno = EIO; return -1; }
 
+#if defined(__AC__)
+    /* AC uses a small descriptor table; SAS/C stores the BPTR itself. */
+    pipefd[0] = ac_fd_attach(fh_read);
+    pipefd[1] = ac_fd_attach(fh_write);
+    if (pipefd[0] < 0 || pipefd[1] < 0) {
+        if (pipefd[0] >= 0)
+            close(pipefd[0]);
+        else
+            Close(fh_read);
+        if (pipefd[1] >= 0)
+            close(pipefd[1]);
+        else
+            Close(fh_write);
+        errno = EMFILE;
+        return -1;
+    }
+#else
     pipefd[0] = (int)fh_read;
     pipefd[1] = (int)fh_write;
+#endif
     return 0;
 }
 
 int isatty(int fd)
 {
+#if defined(__AC__)
+    BPTR fh;
+
+    fh = ac_fd_bptr(fd);
+    if (fh == 0)
+        return 0;
+    return IsInteractive(fh) ? 1 : 0;
+#else
     return (fd == 0 || fd == 1 || fd == 2) ? 1 : 0;
+#endif
 }
 
 /* fork/exec -- not available on AmigaOS */
@@ -221,23 +269,23 @@ int poll(struct pollfd *fds, nfds_t nfds, int timeout)
             return -1;
         }
 
-        /* Check each fd.  We only support fd 0 (stdin/console). */
+        /* Check each fd.  We only support fd 0 (stdin/console).  A
+         * file or pipe on stdin is always readable (a read at EOF
+         * returns 0), so report it at once instead of spinning. */
         for (i = 0; i < nfds; i++) {
-            if (fds[i].events & POLLIN) {
-                if (fds[i].fd == 0 && IsInteractive(in_fh)) {
-                    if (WaitForChar(in_fh, usec)) {
-                        fds[i].revents = POLLIN;
-                        nready++;
-                    }
-                    /* Only one WaitForChar per pass; remaining fds can't
-                     * be monitored without an fd->BPTR mapping table. */
-                    usec = 0L;
+            if ((fds[i].events & POLLIN) && fds[i].fd == 0) {
+                if (!IsInteractive(in_fh) || WaitForChar(in_fh, usec)) {
+                    fds[i].revents = POLLIN;
+                    nready++;
                 }
+                break;  /* one WaitForChar per pass: no fd->BPTR table */
             }
         }
 
         if (nready > 0 || timeout >= 0)
             break;
+        if (i == nfds)
+            Delay(10);  /* no stdin to wait on: sleep, don't spin */
         /* Infinite wait: loop for another slice */
     }
 
@@ -504,6 +552,445 @@ int unsetenv(const char *name)
     return 0;
 }
 
+#if defined(__AC__)
+/* -----------------------------------------------------------------------
+ * POSIX descriptors and paths for AC.
+ *
+ * SAS/C's runtime provides open/read/write/stat.  ac.lib does not, so
+ * these map a small integer table onto dos.library handles.  Slots 0, 1
+ * and 2 are Input(), Output() and Output() again.
+ * --------------------------------------------------------------------- */
+#define AC_MAX_FD 32
+
+static BPTR ac_fds[AC_MAX_FD];
+static unsigned char ac_fd_used[AC_MAX_FD];
+static int ac_fd_ready;
+
+static void
+ac_fd_init(void)
+{
+    if (ac_fd_ready)
+        return;
+    ac_fds[0] = Input();
+    ac_fds[1] = Output();
+    ac_fds[2] = Output();
+    ac_fd_used[0] = 1;
+    ac_fd_used[1] = 1;
+    ac_fd_used[2] = 1;
+    ac_fd_ready = 1;
+}
+
+static BPTR
+ac_fd_bptr(int fd)
+{
+    ac_fd_init();
+    if (fd < 0 || fd >= AC_MAX_FD || !ac_fd_used[fd])
+        return 0;
+    return ac_fds[fd];
+}
+
+static int
+ac_fd_attach(BPTR fh)
+{
+    int fd;
+
+    ac_fd_init();
+    if (fh == 0)
+        return -1;
+    for (fd = 3; fd < AC_MAX_FD; fd++) {
+        if (!ac_fd_used[fd]) {
+            ac_fds[fd] = fh;
+            ac_fd_used[fd] = 1;
+            return fd;
+        }
+    }
+    return -1;
+}
+
+static void
+ac_errno_dos(void)
+{
+    LONG err;
+
+    err = IoErr();
+    if (err == ERROR_OBJECT_NOT_FOUND || err == ERROR_DIR_NOT_FOUND)
+        errno = ENOENT;
+    else if (err == ERROR_OBJECT_EXISTS)
+        errno = EEXIST;
+    else if (err == ERROR_DISK_FULL)
+        errno = ENOSPC;
+    else if (err == ERROR_WRITE_PROTECTED || err == ERROR_READ_PROTECTED
+             || err == ERROR_DELETE_PROTECTED)
+        errno = EACCES;
+    else if (err == ERROR_OBJECT_WRONG_TYPE)
+        errno = ENOTDIR;
+    else if (err == ERROR_NO_FREE_STORE)
+        errno = ENOMEM;
+    else
+        errno = EIO;
+}
+
+static mode_t
+ac_prot2mode(unsigned long p)
+{
+    mode_t m;
+
+    m = 0;
+    /* Owner RWED bits are inverted: 0 means the permission is granted. */
+    p ^= (FIBF_READ | FIBF_WRITE | FIBF_EXECUTE | FIBF_DELETE);
+    if (p & FIBF_READ)
+        m |= S_IRUSR;
+    if (p & (FIBF_WRITE | FIBF_DELETE))
+        m |= S_IWUSR;
+    if (p & (FIBF_EXECUTE | FIBF_SCRIPT))
+        m |= S_IXUSR;
+    if (p & FIBF_GRP_READ)
+        m |= S_IRGRP;
+    if (p & (FIBF_GRP_WRITE | FIBF_GRP_DELETE))
+        m |= S_IWGRP;
+    if (p & FIBF_GRP_EXECUTE)
+        m |= S_IXGRP;
+    if (p & FIBF_OTR_READ)
+        m |= S_IROTH;
+    if (p & (FIBF_OTR_WRITE | FIBF_OTR_DELETE))
+        m |= S_IWOTH;
+    if (p & FIBF_OTR_EXECUTE)
+        m |= S_IXOTH;
+    return m;
+}
+
+static int
+ac_fib2stat(struct FileInfoBlock *fib, struct stat *sb)
+{
+    time_t t;
+
+    sb->st_dev = 0;
+    sb->st_rdev = 0;
+    sb->st_nlink = 1;
+    sb->st_ino = (ino_t)fib->fib_DiskKey;
+    sb->st_mode = ac_prot2mode((unsigned long)fib->fib_Protection);
+    if (fib->fib_DirEntryType == ST_SOFTLINK)
+        sb->st_mode |= S_IFLNK;
+    else if (fib->fib_DirEntryType > 0)
+        sb->st_mode |= S_IFDIR;
+    else
+        sb->st_mode |= S_IFREG;
+    sb->st_uid = (unsigned int)fib->fib_OwnerUID;
+    sb->st_gid = (unsigned int)fib->fib_OwnerGID;
+    t = (time_t)(AMIGA_TO_UNIX_EPOCH
+                 + (long)fib->fib_Date.ds_Days * 86400L
+                 + (long)fib->fib_Date.ds_Minute * 60L
+                 + (long)fib->fib_Date.ds_Tick / TICKS_PER_SECOND);
+    sb->st_atime = t;
+    sb->st_mtime = t;
+    sb->st_ctime = t;
+    sb->st_size = (off_t)fib->fib_Size;
+    return 0;
+}
+
+int
+open(const char *path, int flags, ...)
+{
+    BPTR fh;
+    BPTR lock;
+    long dosmode;
+    int acc;
+    int fd;
+
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    acc = flags & (O_RDONLY | O_WRONLY | O_RDWR);
+    if (flags & O_CREAT) {
+        lock = Lock((STRPTR)path, ACCESS_READ);
+        if (lock) {
+            UnLock(lock);
+            if (flags & O_EXCL) {
+                errno = EEXIST;
+                return -1;
+            }
+            if (flags & O_TRUNC)
+                dosmode = MODE_NEWFILE;
+            else
+                dosmode = MODE_READWRITE;
+        } else {
+            dosmode = MODE_NEWFILE;
+        }
+    } else if (flags & O_TRUNC) {
+        dosmode = MODE_NEWFILE;
+    } else if (acc == O_RDONLY) {
+        dosmode = MODE_OLDFILE;
+    } else {
+        dosmode = MODE_READWRITE;
+    }
+    fh = Open((STRPTR)path, dosmode);
+    if (fh == 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    if (flags & O_APPEND)
+        Seek(fh, 0, OFFSET_END);
+    fd = ac_fd_attach(fh);
+    if (fd < 0) {
+        Close(fh);
+        errno = EMFILE;
+        return -1;
+    }
+    return fd;
+}
+
+int
+close(int fd)
+{
+    BPTR fh;
+
+    fh = ac_fd_bptr(fd);
+    if (fh == 0) {
+        errno = EBADF;
+        return -1;
+    }
+    if (fd > 2)
+        Close(fh);
+    ac_fds[fd] = 0;
+    ac_fd_used[fd] = 0;
+    return 0;
+}
+
+int
+read(int fd, void *buf, unsigned int count)
+{
+    BPTR fh;
+    LONG n;
+
+    fh = ac_fd_bptr(fd);
+    if (fh == 0) {
+        errno = EBADF;
+        return -1;
+    }
+    n = Read(fh, buf, (LONG)count);
+    if (n < 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    return (int)n;
+}
+
+int
+write(int fd, const void *buf, unsigned int count)
+{
+    BPTR fh;
+    LONG n;
+
+    fh = ac_fd_bptr(fd);
+    if (fh == 0) {
+        errno = EBADF;
+        return -1;
+    }
+    n = Write(fh, (APTR)buf, (LONG)count);
+    if (n < 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    return (int)n;
+}
+
+long
+lseek(int fd, long offset, int whence)
+{
+    BPTR fh;
+    long mode;
+    long pos;
+
+    fh = ac_fd_bptr(fd);
+    if (fh == 0) {
+        errno = EBADF;
+        return -1;
+    }
+    if (whence == SEEK_SET)
+        mode = OFFSET_BEGINNING;
+    else if (whence == SEEK_CUR)
+        mode = OFFSET_CURRENT;
+    else if (whence == SEEK_END)
+        mode = OFFSET_END;
+    else {
+        errno = EINVAL;
+        return -1;
+    }
+    if (Seek(fh, offset, mode) < 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    pos = Seek(fh, 0, OFFSET_CURRENT);
+    if (pos < 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    return pos;
+}
+
+int
+stat(const char *path, struct stat *buf)
+{
+    struct FileInfoBlock *fib;
+    BPTR lock;
+    int rc;
+
+    if (path == NULL || buf == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    lock = Lock((STRPTR)path, ACCESS_READ);
+    if (lock == 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    fib = (struct FileInfoBlock *)AllocMem(sizeof(*fib), MEMF_PUBLIC | MEMF_CLEAR);
+    if (fib == NULL) {
+        UnLock(lock);
+        errno = ENOMEM;
+        return -1;
+    }
+    rc = -1;
+    if (Examine(lock, fib))
+        rc = ac_fib2stat(fib, buf);
+    else
+        ac_errno_dos();
+    FreeMem(fib, sizeof(*fib));
+    UnLock(lock);
+    return rc;
+}
+
+int
+lstat(const char *path, struct stat *buf)
+{
+    /* AmigaOS Lock() follows soft links; same result as stat(). */
+    return stat(path, buf);
+}
+
+int
+fstat(int fd, struct stat *buf)
+{
+    struct FileInfoBlock *fib;
+    BPTR fh;
+    int rc;
+
+    if (buf == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    fh = ac_fd_bptr(fd);
+    if (fh == 0) {
+        errno = EBADF;
+        return -1;
+    }
+    fib = (struct FileInfoBlock *)AllocMem(sizeof(*fib), MEMF_PUBLIC | MEMF_CLEAR);
+    if (fib == NULL) {
+        errno = ENOMEM;
+        return -1;
+    }
+    rc = -1;
+    if (ExamineFH(fh, fib))
+        rc = ac_fib2stat(fib, buf);
+    else
+        ac_errno_dos();
+    FreeMem(fib, sizeof(*fib));
+    return rc;
+}
+
+int
+mkdir(const char *path, mode_t mode)
+{
+    BPTR lock;
+
+    (void)mode;
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    lock = CreateDir((STRPTR)path);
+    if (lock == 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    UnLock(lock);
+    return 0;
+}
+
+int
+chmod(const char *path, mode_t mode)
+{
+    (void)path;
+    (void)mode;
+    /* Protection bits are left unchanged; the call succeeds so install
+     * scripts that chmod after writing a file keep going. */
+    return 0;
+}
+
+int
+unlink(const char *path)
+{
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (DeleteFile((STRPTR)path))
+        return 0;
+    ac_errno_dos();
+    return -1;
+}
+
+int
+rmdir(const char *path)
+{
+    return unlink(path);
+}
+
+char *
+getcwd(char *buf, unsigned int size)
+{
+    BPTR lock;
+
+    if (buf == NULL || size == 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+    lock = Lock((STRPTR)"", ACCESS_READ);
+    if (lock == 0) {
+        ac_errno_dos();
+        return NULL;
+    }
+    if (!NameFromLock(lock, (STRPTR)buf, (LONG)size)) {
+        UnLock(lock);
+        errno = ERANGE;
+        return NULL;
+    }
+    UnLock(lock);
+    return buf;
+}
+
+int
+chdir(const char *path)
+{
+    BPTR lock;
+    BPTR old;
+
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    lock = Lock((STRPTR)path, ACCESS_READ);
+    if (lock == 0) {
+        ac_errno_dos();
+        return -1;
+    }
+    old = CurrentDir(lock);
+    if (old)
+        UnLock(old);
+    return 0;
+}
+#endif /* __AC__ */
+
 /* -----------------------------------------------------------------------
  * File operation stubs
  * --------------------------------------------------------------------- */
@@ -671,6 +1158,7 @@ char *realpath(const char *path, char *resolved_path)
     return resolved_path;
 }
 
+#if !defined(__AC__)
 /* -----------------------------------------------------------------------
  * Pure-C IEEE 754 math library for SAS/C 6.58 / AmigaOS
  *
@@ -685,6 +1173,13 @@ char *realpath(const char *path, char *resolved_path)
  *
  * Algorithms: Newton-Raphson (sqrt), Cody-Waite range reduction
  * (exp, log, sin, cos), minimax polynomials.  Accuracy: ~15 digits.
+ *
+ * AC already has this math: math.h turns sin/sqrt/floor and friends
+ * into mathieee libcalls, fabs into a builtin, and isnan/isinf into
+ * macros, with the remaining C99 names in AC:lib/ma.lib.  Compiling
+ * these SAS/C bodies under AC would rename the libcall definitions
+ * to __LIBCALL_* and export the unprefixed names with no matching
+ * labels.  Leave the SAS/C path unchanged.
  * --------------------------------------------------------------------- */
 #include <float.h>
 #include <limits.h>
@@ -1071,6 +1566,7 @@ double hypot(double x, double y) { return sqrt(x*x + y*y); }
 double acosh(double x) { return log(x + sqrt(x*x - 1.0)); }
 double asinh(double x) { return log(x + sqrt(x*x + 1.0)); }
 double atanh(double x) { return 0.5 * log((1.0 + x) / (1.0 - x)); }
+#endif /* !__AC__ */
 
 /* -----------------------------------------------------------------------
  * __XCOVF -- SAS/C integer-overflow handler (BSR target).

@@ -134,7 +134,10 @@ static double js_two_pow_63(void)
 #endif
 
 #ifndef __GNUC__
+#ifndef __AC__
+/* AC's scanner drops __extension__; a #define of that name is rejected. */
 #define __extension__
+#endif
 #endif
 
 #ifndef NDEBUG
@@ -163,14 +166,15 @@ static inline JSValueConst *vc(JSValue *vals)
     return (JSValueConst *)vals;
 }
 
+#ifdef JS_CHECK_JSVALUE
 static inline JSValue unsafe_unconst(JSValueConst v)
 {
-#ifdef JS_CHECK_JSVALUE
     return (JSValue)v;
-#else
-    return v;
-#endif
 }
+#else
+/* the same type: not a function, which is a call where nothing is inlined */
+#define unsafe_unconst(v) (v)
+#endif
 
 static inline JSValueConst safe_const(JSValue v)
 {
@@ -321,13 +325,13 @@ typedef struct JSValueLink {
 
 /* AmigaOS: the JavaScript stack grows in chained blocks, docs/STACK.md.
  * Build with -DQJS_NO_CHAINED_STACK to have the task's stack only. */
-#if defined(__VBCC__) && !defined(QJS_NO_CHAINED_STACK)
+#if (defined(__VBCC__) || defined(__AC__)) && !defined(QJS_NO_CHAINED_STACK)
 #define QJS_CHAINED_STACK 1
 #include "amiga/stack/stack-chain-types.h"
 #endif
-/* vbcc has no alloca(): function frames come from an arena,
- * amiga/stack/frame-arena.h. */
-#if defined(__VBCC__)
+/* vbcc, SAS/C and AC have no alloca(): function frames come from an
+ * arena, amiga/stack/frame-arena.h. */
+#if defined(__VBCC__) || defined(__SASC)
 #define QJS_FRAME_ARENA 1
 #include "amiga/stack/frame-arena-types.h"
 #endif
@@ -1595,7 +1599,7 @@ static const JSClassExoticMethods js_module_ns_exotic_methods;
 
 static inline bool double_is_int32(double d)
 {
-#ifdef __SASC
+#if defined(__SASC) && !defined(__AC__)
     /* SAS/C: no real 64-bit integers; fall back to floating-point check */
     if (d != d) return 0; /* NaN */
     if (d < -2147483648.0 || d > 2147483647.0) return 0;
@@ -2105,7 +2109,7 @@ static inline bool js_check_stack_overflow(JSRuntime *rt, size_t alloca_size)
  *     ...
  *     js_frame_free(rt, buf);          on every way out
  *
- * Everywhere but under vbcc this is alloca() and the free is nothing.
+ * With a compiler that has alloca() this is it, and the free is nothing.
  * js_frame_stack_need(n) is what such a frame takes from the C stack,
  * for the stack checks. */
 #ifdef QJS_FRAME_ARENA
@@ -14333,7 +14337,7 @@ static __exception int JS_ToArrayLengthFree(JSContext *ctx, uint32_t *plen,
     return 0;
 }
 
-#ifdef __SASC
+#if defined(__SASC) && !defined(__AC__)
 /* SAS/C int64_t is 32-bit; (1<<53)-1 overflows to -1, breaking length clamps.
  * Use INT32_MAX (2^31-1); Amiga arrays can't exceed 2 GB anyway. */
 #define MAX_SAFE_INTEGER 2147483647L
@@ -17904,8 +17908,17 @@ static bool needs_backtrace(JSValue exc)
    every use by 10 per enclosing loop, do/while(0) included, and the macro temporaries
    then take the address registers away from pc.  vbcc -O0/-O1 does not
    inline, and every by-value JSValue argument costs a 16-byte byte-loop push. */
+#if defined(__VBCC__)
 static int32_t qfi_mulv(__reg("d0") int32_t a, __reg("d1") int32_t b, __reg("a0") char *ov) =
     "\tmuls.l\td1,d0\n\tsvs\t(a0)\n";
+#else
+static int32_t qfi_mulv(int32_t a, int32_t b, char *ov)
+{
+    int64_t r = (int64_t)a * b;
+    *ov = (int32_t)r != r;
+    return (int32_t)r;
+}
+#endif
 #ifdef QJS_INTERP_PRIME_VARBUF
 #define QFI_PRIME opcode = 0; qfi_y = opcode; opcode = qfi_y; qfi_y = opcode; var_buf = var_buf;
 #else
@@ -48254,7 +48267,7 @@ static double js_math_sign(double a)
 
 static double js_math_round(double a)
 {
-#ifdef __SASC
+#if defined(__SASC) && !defined(__AC__)
     /* SAS/C: uint64_t is 32-bit, so all 64-bit bit manipulation
      * in the upstream version is broken. Use C library round(). */
     return round(a);
@@ -61795,7 +61808,7 @@ int JS_AddIntrinsicWeakRef(JSContext *ctx)
 
 static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
 {
-    JSWeakRefRecord *wr, *wr_next;
+    JSWeakRefRecord *wr;
     JSWeakRefData *wrd;
     JSMapRecord *mr;
     JSMapState *s;
@@ -61820,8 +61833,8 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
             s->record_count--;
             break;
         case JS_WEAK_REF_KIND_WEAK_REF:
-            wrd = wr->u.weak_ref_data;
-            wrd->target = JS_UNDEFINED;
+            /* the target stays set: js_weakref_finalizer() needs it to
+               find the record if the WeakRef is freed in the second pass */
             break;
         case JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY:
         case JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_TOKEN:
@@ -61831,10 +61844,12 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
         }
     }
 
-    /* second pass to free the values to avoid modifying the weak
-       reference list while traversing it. */
-    for(wr = *first_weak_ref; wr != NULL; wr = wr_next) {
-        wr_next = wr->next_weak_ref;
+    /* second pass to free the values. Each record leaves the list before
+       it is handled: freeing a value can run a finalizer that removes and
+       frees other records of this same list (a WeakMap value that is a
+       FinalizationRegistry watching the same key, tests/bug1352.js). */
+    while ((wr = *first_weak_ref) != NULL) {
+        *first_weak_ref = wr->next_weak_ref;
         switch(wr->kind) {
         case JS_WEAK_REF_KIND_MAP:
             mr = wr->u.map_record;
@@ -61898,8 +61913,6 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
         }
         js_free_rt(rt, wr);
     }
-
-    *first_weak_ref = NULL; /* fail safe */
 }
 
 static bool is_valid_weakref_target(JSValueConst val)

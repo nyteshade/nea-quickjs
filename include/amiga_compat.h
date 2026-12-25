@@ -16,6 +16,13 @@
 #ifndef _AMIGA_COMPAT_H
 #define _AMIGA_COMPAT_H
 
+/* Tell NDK devices/timer.h to use TimeVal/TimeRequest instead of
+ * timeval.  POSIX sys/time.h then owns struct timeval (tv_sec/tv_usec).
+ * Must be set before any OS header that includes devices/timer.h. */
+#ifndef __USE_NEW_TIMEVAL__
+#define __USE_NEW_TIMEVAL__ 1
+#endif
+
 /* Disable assert() for the SAS/C build.  The QuickJS engine has
  * shutdown-time assertions that fail due to 32-bit int64_t causing
  * subtle corruption (atom hash, weak refs, etc).
@@ -29,7 +36,7 @@
 /* -----------------------------------------------------------------------
  * Compiler identification guard
  * --------------------------------------------------------------------- */
-#ifndef __SASC
+#if !defined(__SASC) && !defined(__AC__)
 #warning "amiga_compat.h included on a non-SAS/C compiler"
 #endif
 
@@ -49,21 +56,40 @@
  * The relative path works because this file lives in qjs:amiga/ and the
  * custom stdint.h / stdbool.h / inttypes.h are siblings.
  * --------------------------------------------------------------------- */
+#if defined(__AC__)
+/* AC is C99: use the compiler's own stdint/stdbool/inttypes.  The
+ * project copies in this directory are the SAS/C 6.58 substitutes
+ * (32-bit int64_t) and would break AC's real 64-bit long long. */
+#include <stdint.h>
+#include <stdbool.h>
+#include <inttypes.h>
+#else
 #include "stdint.h"
 #include "stdbool.h"
+#endif
 
 /* -----------------------------------------------------------------------
  * C99 keywords not in C89 SAS/C
  * --------------------------------------------------------------------- */
+#if !defined(__AC__)
 #define inline    __inline
 #define restrict  /* empty */
+#endif
 
 /* -----------------------------------------------------------------------
  * GCC __attribute__ -- silently discard all forms
+ *
+ * SAS/C 6.58 treats __attribute__, __attribute and __extension__ as
+ * ordinary identifiers, so these macros swallow the GCC spellings.
+ * AC's scanner already consumes __attribute__((...)) and drops
+ * __extension__, and a #define of those names is not an identifier
+ * there.  Leave the names alone under __AC__.
  * --------------------------------------------------------------------- */
+#if !defined(__AC__)
 #define __attribute__(x)          /* empty */
 #define __attribute(x)            /* empty */
 #define __extension__             /* empty */
+#endif
 
 /* -----------------------------------------------------------------------
  * GCC branch prediction hints
@@ -87,8 +113,22 @@
  *
  * These are only defined under SAS/C (__SASC) to avoid colliding with
  * the real GCC/Clang builtins when cross-checking on a host compiler.
+ * AC predefines __SASC and has no __builtin_clz / __builtin_ctz, so the
+ * same fallbacks are used for the AC build of this SAS/C tree.
+ *
+ * AC maps a call to an unimplemented __builtin_NAME onto NAME, so a
+ * fallback named __builtin_clz is emitted as ___builtin_clz while the
+ * call becomes jsr _clz.  Object macros rename the fallbacks first.
  * --------------------------------------------------------------------- */
 #ifdef __SASC
+
+#if defined(__AC__)
+#define __builtin_clz    amiga_clz
+#define __builtin_clzl   amiga_clzl
+#define __builtin_clzll  amiga_clzll
+#define __builtin_ctz    amiga_ctz
+#define __builtin_ctzll  amiga_ctzll
+#endif
 
 static __inline int __builtin_clz(unsigned int x)
 {
@@ -211,6 +251,10 @@ int gettimeofday(struct timeval *tv, void *tz);
  * For NAN, use a volatile trick to avoid constant-folding.
  * --------------------------------------------------------------------- */
 #include <math.h>
+#if defined(__AC__)
+/* AC's math.h already provides INFINITY, NAN and the C99 functions. */
+void *alloca(unsigned long size);
+#else
 /* Construct IEEE 754 Infinity and NaN using bit patterns stored
  * as static data.  Read via union at use site to avoid any FPU
  * register issues with function returns. */
@@ -257,6 +301,7 @@ static __inline double copysign(double x, double y)
                      : ((x < 0.0) ? -x : x);
 }
 #endif /* _AMIGA_MATH_COMPAT */
+#endif /* !__AC__ */
 
 /* -----------------------------------------------------------------------
  * __typeof__ -- SAS/C doesn't have it; used rarely in quickjs.c

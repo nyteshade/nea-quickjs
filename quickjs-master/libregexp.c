@@ -2534,6 +2534,9 @@ int lre_exec(uint8_t **capture,
     REExecContext s_s, *s = &s_s;
     int re_flags, i, alloca_size, ret;
     StackInt *stack_buf;
+#if defined(__SASC) || defined(__VBCC__)
+    StackInt small_buf[16];
+#endif
 
     re_flags = lre_get_flags(bc_buf);
     s->multi_line = (re_flags & LRE_FLAG_MULTILINE) != 0;
@@ -2559,10 +2562,25 @@ int lre_exec(uint8_t **capture,
     for(i = 0; i < s->capture_count * 2; i++)
         capture[i] = NULL;
     alloca_size = s->stack_size_max * sizeof(stack_buf[0]);
+#if defined(__SASC) || defined(__VBCC__)
+    /* no alloca() in these compilers: the stand-ins for it take memory
+     * that nothing gives back, on every match */
+    stack_buf = small_buf;
+    if (alloca_size > (int)sizeof(small_buf)) {
+        stack_buf = lre_realloc(s->opaque, NULL, alloca_size);
+        if (!stack_buf)
+            return LRE_RET_MEMORY_ERROR;
+    }
+#else
     stack_buf = alloca(alloca_size);
+#endif
     ret = lre_exec_backtrack(s, capture, stack_buf, 0, bc_buf + RE_HEADER_LEN,
                              cbuf + (cindex << cbuf_type), false);
     lre_realloc(s->opaque, s->state_stack, 0);
+#if defined(__SASC) || defined(__VBCC__)
+    if (stack_buf != small_buf)
+        lre_realloc(s->opaque, stack_buf, 0);
+#endif
     return ret;
 }
 

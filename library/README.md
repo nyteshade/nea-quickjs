@@ -106,7 +106,9 @@ library/
 ├── libs/
 │   └── (quickjs.library)         Built library output (after amiga_build_lib)
 ├── src/
-│   └── quickjs_library.c         212 LIBQJS_* wrapper implementations
+│   ├── StartUp.c                 CLib39x LVO trap and FuncTab
+│   ├── LibInit.c                 ROMTag, DataTab, dos.library open
+│   └── quickjs_library.c         212 QJS_* LVO implementations
 ├── tests/
 │   └── test_quickjs_lib.c        Test app (30+ tests)
 └── README.md                     This file
@@ -127,13 +129,13 @@ source bin/amiga-env.sh
 amiga_build_lib
 ```
 
-This compiles all QuickJS engine files with `LIBCODE` (shared library code generation), compiles the library wrapper, and links everything into `library/libs/quickjs.library` using `libent.o` startup with `LIBPREFIX LIB`.
+This compiles the QuickJS engine and the CLib39x library sources, then links `library/libs/quickjs.library`. The jump table lives in `StartUp.c`; the link does not use SAS/C `libent.o`, `LIBFD`, or `LIBPREFIX`.
 
 The build sequence is:
-1. Engine files (`quickjs.c`, `dtoa.c`, `libregexp.c`, etc.) compiled with `LIBCODE MATH=68881 DATA=FARONLY NOSTACKCHECK`
-2. Support files (`amiga_compat.c`, `amiga_ssl.c`) compiled with same flags
-3. Library wrapper (`quickjs_library.c`) compiled with same flags
-4. All linked with `slink` using `libent.o` startup, `LIBPREFIX LIB`, and `LIBFD quickjs_lib.fd`
+1. Engine files (`quickjs.c`, `dtoa.c`, `libregexp.c`, etc.) compiled with `MATH=68881 DATA=FARONLY NOSTACKCHECK`
+2. Support files (`amiga_compat.c`, `amiga_ssl.c`) compiled with the same flags
+3. `StartUp.c`, `LibInit.c`, and `quickjs_library.c` compiled with the same flags
+4. Linked with `slink FROM StartUp.o LibInit.o ...`
 
 ### Build and Run Tests
 
@@ -166,15 +168,11 @@ Since 0.240 the bundled JavaScript is in `amiga/libs/quickjs/*.qjsb` and must be
 
 ### Library Startup
 
-The library uses `libent.o` (shared data model). All openers share the same C data segment. This is safe because QuickJS allocates all runtime state on the heap via `QJS_NewRuntime()` — each opener creates isolated JS environments regardless of the shared data segment.
+The library follows CLib39x: `LibInit.c` holds the ROMTag and auto-init table, `StartUp.c` holds `LibStart`, `InitLib` / `OpenLib` / `CloseLib` / `ExpungeLib`, and `FuncTab[]` in FD order. All openers share the same C data segment. This is safe because QuickJS allocates all runtime state on the heap via `QJS_NewRuntime()` — each opener creates isolated JS environments regardless of the shared data segment.
 
 ### Register Convention
 
-Functions use `__asm __saveds` for register-based calling with A4 data segment setup. Parameters are assigned to A0–A3 (pointers) and D0–D7 (integers). The FD file defines the exact register assignment for each function; the pragma file translates these to `#pragma syscall` directives.
-
-### LIBPREFIX
-
-The C implementation uses `LIBQJS_` prefixed names (e.g., `LIBQJS_NewRuntime`). The linker's `LIBPREFIX LIB` option strips the `LIB` prefix, producing external names like `QJS_NewRuntime` that match the FD file and pragmas.
+Functions use `__ASM__ __SAVE_DS__` for register-based calling with A4 data segment setup. Parameters are assigned to A0–A3 (pointers) and D0–D7 (integers) through `__REG__`. The FD file defines the exact register assignment for each function; the pragma file translates these to `#pragma libcall` directives.
 
 ### What Is NOT Exposed
 

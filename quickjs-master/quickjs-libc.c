@@ -2235,6 +2235,7 @@ static JSValue js_os_seek(JSContext *ctx, JSValueConst this_val,
  * In practice os.read is always called with len=64 so this never triggers.
  * --------------------------------------------------------------------- */
 #include <proto/dos.h>  /* Read(), Input() */
+#include <proto/exec.h> /* FindTask() for the PIPE: name */
 
 static unsigned char amiga_csi_pending = 0;  /* pending '[' after ESC */
 

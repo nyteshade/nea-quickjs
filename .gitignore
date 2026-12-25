@@ -4,6 +4,9 @@
 amiga/*.output
 amiga/*.output.txt
 amiga/output/
+output.txt
+*.o
+*.uaem
 
 # Amiga filesystem database droppings
 _UAEFSDB.___
